@@ -103,10 +103,9 @@ impl TypeVars {
             | (StaticType::Lazy(x), StaticType::Lazy(y))
             | (StaticType::MinHeap(x), StaticType::MinHeap(y))
             | (StaticType::MaxHeap(x), StaticType::MaxHeap(y))
-            | (StaticType::Deque(x), StaticType::Deque(y)) => self.unify(x, y),
-            (StaticType::Tuple(xs), StaticType::Tuple(ys)) => {
-                xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.unify(x, y))
-            }
+            | (StaticType::Deque(x), StaticType::Deque(y))
+            | (StaticType::Spread(x), StaticType::Spread(y)) => self.unify(x, y),
+            (StaticType::Tuple(xs), StaticType::Tuple(ys)) => self.unify_tuples(xs, ys),
             (StaticType::Map { key: k1, value: v1 }, StaticType::Map { key: k2, value: v2 }) => {
                 let keys = self.unify(k1, k2);
                 let values = self.unify(v1, v2);
@@ -134,6 +133,58 @@ impl TypeVars {
             }
             _ => a == b,
         }
+    }
+
+    /// Makes two tuples the same, as [`Self::unify`]. A tuple with another
+    /// one spread into it, as `(A, ..R)` from `first`'s signature, is
+    /// the same as one with at least the elements around it: `R` is the
+    /// tuple of the elements in its place, so `(?A, ..?R)` and
+    /// `(Int, String, Bool)` are the same once `?A` is an Int and `?R` a
+    /// `(String, Bool)`. Where two tuples are spread into one, as in
+    /// `(..A, ..B)`, or both have one, which elements are whose isn't said,
+    /// so they're the same only element by element.
+    fn unify_tuples(&mut self, xs: &[StaticType], ys: &[StaticType]) -> bool {
+        let (xs, ys) = (self.spliced(xs), self.spliced(ys));
+        let spreads = |elements: &[StaticType]| {
+            elements
+                .iter()
+                .filter(|e| matches!(e, StaticType::Spread(_)))
+                .count()
+        };
+        let (pattern, elements) = match (spreads(&xs), spreads(&ys)) {
+            (1, 0) => (&xs, &ys),
+            (0, 1) => (&ys, &xs),
+            _ => {
+                return xs.len() == ys.len() && xs.iter().zip(&ys).all(|(x, y)| self.unify(x, y));
+            }
+        };
+        let (prefix, spread, suffix) =
+            StaticType::split_spread(pattern).expect("one tuple is spread into it");
+        let Some(middle) = elements.len().checked_sub(prefix.len() + suffix.len()) else {
+            return false;
+        };
+        let (before, rest) = elements.split_at(prefix.len());
+        let (spread_elements, after) = rest.split_at(middle);
+        let prefixes = prefix.iter().zip(before).all(|(x, y)| self.unify(x, y));
+        let suffixes = suffix.iter().zip(after).all(|(x, y)| self.unify(x, y));
+        prefixes && suffixes && self.unify(spread, &StaticType::Tuple(spread_elements.to_vec()))
+    }
+
+    /// `elements` with each tuple spread into them that's known by now in
+    /// its place: `(A, ..?R)` is `(A, String, Bool)` once `?R` is a
+    /// `(String, Bool)`.
+    fn spliced(&self, elements: &[StaticType]) -> Vec<StaticType> {
+        let mut spliced = Vec::with_capacity(elements.len());
+        for element in elements {
+            match element {
+                StaticType::Spread(spread) => match self.shallow(spread) {
+                    StaticType::Tuple(spread) => spliced.extend(self.spliced(&spread)),
+                    _ => spliced.push(element.clone()),
+                },
+                _ => spliced.push(element.clone()),
+            }
+        }
+        spliced
     }
 
     /// The parameters of the function type `typ`, with new variables for
@@ -449,7 +500,7 @@ impl TypeVars {
     }
 
     /// Whether `typ` has a part not known yet that isn't a literal's type.
-    pub(super) fn has_unknowns(&self, typ: &StaticType) -> bool {
+    pub(crate) fn has_unknowns(&self, typ: &StaticType) -> bool {
         self.unsettled(typ)
             .into_iter()
             .any(|var| !self.is_literal(var))

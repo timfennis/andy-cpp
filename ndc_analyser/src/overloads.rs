@@ -245,13 +245,23 @@ impl<'a> Overloads<'a> {
     ///
     /// A type parameter such as `T` in `first<T>([T]) -> T` is `Any`
     /// here: only a call that commits to the overload knows what it stands
-    /// for.
+    /// for. So is a tuple with one spread into it, as `(..A, ..B)`, which
+    /// could be of any length.
     pub(crate) fn scalar_return_type(self, symbol: SymbolId) -> StaticType {
         match self.type_of(symbol).as_ref() {
-            StaticType::Function { return_type, .. } => self
-                .vars
-                .resolve(return_type)
-                .replace(&|part| matches!(part, StaticType::Generic(_)).then_some(StaticType::Any)),
+            StaticType::Function { return_type, .. } => {
+                self.vars.resolve(return_type).replace(&|part| match part {
+                    StaticType::Generic(_) => Some(StaticType::Any),
+                    StaticType::Tuple(elements)
+                        if elements
+                            .iter()
+                            .any(|element| matches!(element, StaticType::Spread(_))) =>
+                    {
+                        Some(StaticType::Any)
+                    }
+                    _ => None,
+                })
+            }
             _ => StaticType::Any,
         }
     }

@@ -186,13 +186,22 @@ fn first(mut values: Vec<String>, count: usize) -> Vec<String> {
 }
 
 /// `typ` with each type parameter named in `names` as the type at the same
-/// place in `types`.
+/// place in `types`, or, for one spread into a tuple as `..R` is, a pair of
+/// them: `(A, ..R)` with Ints is `(Int, Int, Int)`.
 fn instantiate(typ: &StaticType, names: &[Box<str>], types: &[StaticType]) -> StaticType {
-    typ.replace(&|part| match part {
-        StaticType::Generic(name) => names
+    let chosen = |name: &str| {
+        names
             .iter()
-            .position(|named| named == name)
-            .map(|index| types[index].clone()),
+            .position(|named| named.as_ref() == name)
+            .map(|index| types[index].clone())
+    };
+    typ.replace(&|part| match part {
+        StaticType::Spread(spread) => match spread.as_ref() {
+            StaticType::Generic(name) => chosen(name)
+                .map(|typ| StaticType::Spread(Box::new(StaticType::Tuple(vec![typ.clone(), typ])))),
+            _ => None,
+        },
+        StaticType::Generic(name) => chosen(name),
         _ => None,
     })
 }

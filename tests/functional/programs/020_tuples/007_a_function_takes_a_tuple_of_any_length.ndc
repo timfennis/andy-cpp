@@ -1,0 +1,8 @@
+// A function whose parameter isn't annotated takes a tuple of any length
+// where the functions it calls do, and gives each call's own types.
+// expect-output: 3 z 2.5 true
+fn ends(t) => (t.first, t.last, len(t));
+let (n, s, size) = ends((1, "y", "z"));
+let (x, _, _) = ends((2.5,));
+let before = fn(a, b) => a < b;
+print(size, s, x, before((1, "a"), (1, "b")) and n == 1);

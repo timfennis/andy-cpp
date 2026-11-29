@@ -9,15 +9,30 @@ impl StaticType {
     /// parameters and a return type. Without `-> …` the function returns
     /// `()`. `(*)` takes any number of arguments of any type, and
     /// `fn(Int) -> Int` is a function type.
+    ///
+    /// A type parameter declared as `..R` stands for a tuple type whose
+    /// elements are spread into a tuple, as in `<A, ..R>((A, ..R)) -> A`,
+    /// which takes a tuple of one element or more. A call's arguments say
+    /// what each one is, so a tuple among the parameters has at most one
+    /// spread into it, and each is spread into a parameter: `<..A,
+    /// ..B>((..A), (..B)) -> (..A, ..B)` concatenates two tuples.
     pub fn signature(text: &str) -> Result<Self, String> {
         let mut parser = SignatureParser {
             tokens: tokenize(text)?,
             position: 0,
             generics: Vec::new(),
+            spreads: Vec::new(),
         };
         let signature = parser.signature()?;
         if let Some(token) = parser.peek() {
             return Err(format!("unexpected '{token}' after the signature"));
+        }
+        if let Self::Function {
+            parameters: Some(parameters),
+            ..
+        } = &signature
+        {
+            check_spreads(parameters, &parser.spreads)?;
         }
         // Explicit type arguments, as in `f::<Int, String>(…)`, bind the
         // type parameters in the order they're declared, which is the order
@@ -38,6 +53,36 @@ impl StaticType {
     }
 }
 
+/// Checks that a call's arguments say what each type parameter declared
+/// as `..R` is: each is spread into a parameter, and no tuple among them
+/// has more than one spread into it, as `(..A, ..B)` could split a tuple
+/// anywhere.
+fn check_spreads(parameters: &[StaticType], spreads: &[&str]) -> Result<(), String> {
+    let several = parameters.iter().find(|parameter| {
+        parameter.contains(&|part| {
+            matches!(part, StaticType::Tuple(elements)
+                if elements.iter().filter(|element| matches!(element, StaticType::Spread(_))).count() > 1)
+        })
+    });
+    if let Some(parameter) = several {
+        return Err(format!(
+            "a parameter can't have two tuples spread into one, as '{parameter}' does: which elements are which?"
+        ));
+    }
+    for &spread in spreads {
+        let spread_type = StaticType::Spread(Box::new(StaticType::Generic(spread.into())));
+        if !parameters
+            .iter()
+            .any(|parameter| parameter.contains(&|part| *part == spread_type))
+        {
+            return Err(format!(
+                "spread '..{spread}' into a parameter, so the arguments say what it is"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The tokens of `text`, as slices of it: `[T]` is `[`, `T` and `]`.
 fn tokenize(text: &str) -> Result<Vec<&str>, String> {
     let mut tokens = Vec::new();
@@ -52,6 +97,9 @@ fn tokenize(text: &str) -> Result<Vec<&str>, String> {
                 tokens.push(&text[start..start + 2]);
             }
             '-' if chars.next_if(|&(_, next)| next == '>').is_some() => {
+                tokens.push(&text[start..start + 2]);
+            }
+            '.' if chars.next_if(|&(_, next)| next == '.').is_some() => {
                 tokens.push(&text[start..start + 2]);
             }
             c if c.is_alphabetic() || c == '_' => {
@@ -74,6 +122,9 @@ struct SignatureParser<'a> {
     position: usize,
     /// The type parameters the signature declared, such as `T` in `<T>`.
     generics: Vec<&'a str>,
+    /// The ones of them declared as `..R`, which stand for a tuple type
+    /// spread into a tuple.
+    spreads: Vec<&'a str>,
 }
 
 impl<'a> SignatureParser<'a> {
@@ -111,11 +162,15 @@ impl<'a> SignatureParser<'a> {
     fn signature(&mut self) -> Result<StaticType, String> {
         if self.eat("<") {
             loop {
+                let spread = self.eat("..");
                 let name = self.next()?;
                 if self.generics.contains(&name) {
                     return Err(format!("type parameter '{name}' is declared twice"));
                 }
                 self.generics.push(name);
+                if spread {
+                    self.spreads.push(name);
+                }
                 if !self.eat(",") {
                     break;
                 }
@@ -159,15 +214,44 @@ impl<'a> SignatureParser<'a> {
         Ok(types)
     }
 
+    /// What follows `..` in a tuple: a type parameter declared as `..R`.
+    fn spread(&mut self) -> Result<StaticType, String> {
+        let name = self.next()?;
+        if self.spreads.contains(&name) {
+            Ok(StaticType::Spread(Box::new(StaticType::Generic(
+                name.into(),
+            ))))
+        } else {
+            Err(format!(
+                "only a type parameter declared as '..{name}' can be spread into a tuple"
+            ))
+        }
+    }
+
     fn typ(&mut self) -> Result<StaticType, String> {
         let token = self.next()?;
         match token {
-            // `()` is unit, `(A, B)` and `(A,)` are tuples, and `(A)` is just `A`.
+            // `()` is unit, `(A, B)` and `(A,)` are tuples, and `(A)` is
+            // just `A`. `(..R)` is a tuple with the elements of `R`.
             "(" => {
                 let start = self.position;
-                let mut elements = self.list(")")?;
+                let mut elements = Vec::new();
+                while !self.eat(")") {
+                    elements.push(if self.eat("..") {
+                        self.spread()?
+                    } else {
+                        self.typ()?
+                    });
+                    if !self.eat(",") {
+                        self.expect(")")?;
+                        break;
+                    }
+                }
                 let trailing_comma = self.tokens[start..self.position].ends_with(&[",", ")"]);
-                if elements.len() == 1 && !trailing_comma {
+                if let [only] = &elements[..]
+                    && !trailing_comma
+                    && !matches!(only, StaticType::Spread(_))
+                {
                     Ok(elements.remove(0))
                 } else {
                     Ok(StaticType::Tuple(elements))
@@ -192,6 +276,9 @@ impl<'a> SignatureParser<'a> {
                 })
             }
             "fn" => self.function(),
+            name if self.spreads.contains(&name) => Err(format!(
+                "'{name}' stands for a tuple's elements: spread it into a tuple, as in '(..{name})'"
+            )),
             name if self.generics.contains(&name) => Ok(StaticType::Generic(name.into())),
             name => {
                 let arguments = if self.eat("<") {
@@ -298,6 +385,53 @@ mod tests {
             "(Int; Int)",
         ] {
             assert!(StaticType::signature(text).is_err(), "{text}");
+        }
+    }
+
+    fn spread(name: &str) -> StaticType {
+        StaticType::Spread(Box::new(generic(name)))
+    }
+
+    #[test]
+    fn a_tuple_type_parameter_is_spread_into_tuples() {
+        assert_eq!(
+            StaticType::signature("<..A, ..B>((..A), (..B)) -> (..A, ..B)"),
+            Ok(function(
+                Some(vec![
+                    StaticType::Tuple(vec![spread("A")]),
+                    StaticType::Tuple(vec![spread("B")]),
+                ]),
+                StaticType::Tuple(vec![spread("A"), spread("B")]),
+            ))
+        );
+        assert_eq!(
+            StaticType::signature("<..R, A>((..R, A)) -> A"),
+            Ok(function(
+                Some(vec![StaticType::Tuple(vec![spread("R"), generic("A")])]),
+                generic("A"),
+            ))
+        );
+        assert_eq!(
+            StaticType::signature("<A, ..R>([(A, ..R)]) -> [A]")
+                .map(|signature| signature.to_string()),
+            Ok("fn([(A, ..R)]) -> [A]".to_string())
+        );
+    }
+
+    #[test]
+    fn a_spread_the_arguments_cant_say_is_rejected() {
+        for (text, says) in [
+            (
+                "<..A, ..B>((..A, ..B)) -> Int",
+                "two tuples spread into one",
+            ),
+            ("<A>((..A)) -> Int", "declared as '..A'"),
+            ("<..A>(A) -> Int", "spread it into a tuple"),
+            ("<..A>([A]) -> Int", "spread it into a tuple"),
+            ("<T, ..A>(T) -> (..A)", "spread '..A' into a parameter"),
+        ] {
+            let error = StaticType::signature(text).unwrap_err();
+            assert!(error.contains(says), "{text}: {error}");
         }
     }
 
