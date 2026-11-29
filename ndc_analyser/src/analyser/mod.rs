@@ -555,19 +555,21 @@ impl Analyser {
         typ.replace(&|part| matches!(part, StaticType::Iterable(_)).then_some(StaticType::Error))
     }
 
-    /// Analyses a top-level statement. Names resolve first; a statement with
-    /// unresolved names isn't analysed further, which would only repeat its errors.
-    /// The names it still declared are bound as failed checks, so in
-    /// `fn f() { missing } let g = f`, only `missing` is reported.
+    /// Analyses a top-level statement. Names resolve first. A name nothing
+    /// declares is a failed check, so in `for l in ls { xs.push(l.missing) }`,
+    /// only `missing` is reported and `xs` holds failed checks. A statement
+    /// that didn't resolve for another reason, as `fn f(a, a) {}`, isn't
+    /// analysed further. The names it still declared are bound as failed
+    /// checks, so in `fn f(a, a) {} let g = f`, only `a` is reported.
     pub fn analyse(&mut self, expr_loc: &ExpressionLocation) -> StaticType {
         self.vars.prune_literals();
         let bound_before = self.resolver.current_bindings().len();
-        self.resolver.resolve_statement(expr_loc);
+        let resolved = self.resolver.resolve_statement(expr_loc);
         let name_errors = self.resolver.take_errors();
-        if !name_errors.is_empty() {
-            self.result
-                .errors
-                .extend(name_errors.into_iter().map(AnalysisError::from));
+        self.result
+            .errors
+            .extend(name_errors.into_iter().map(AnalysisError::from));
+        if !resolved {
             let declared = self.resolver.current_bindings()[bound_before..].to_vec();
             for symbol in declared {
                 self.types.declare(symbol, StaticType::Error);

@@ -91,9 +91,12 @@ pub struct NameResolver {
     /// The natives the compiler writes as bytecode where they're used, as
     /// `cast`. Each still has its registry position in [`Self::native_slots`].
     intrinsics: HashMap<SymbolId, Intrinsic>,
-    /// Errors from statements that failed to resolve. Resolution carries on with
-    /// the next statement, so `a; b;` reports both unknown names.
+    /// Every error found, from names nothing declares, which resolution
+    /// carries on past, and from statements that failed to resolve, where
+    /// it carries on with the next statement.
     errors: Vec<NameResolutionError>,
+    /// How many statements have failed to resolve.
+    failed_statements: usize,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -189,8 +192,7 @@ impl NameResolutionError {
 
 /// Same-named symbols visible at a use, nearest scope first, newest first
 /// within a scope. For `x` in `let x = 1; { let x = 2; x }`: `[[x2], [x1]]`.
-/// Identifiers always have at least one candidate, augmented operators may
-/// not.
+/// A name nothing declares has none, and so may an augmented operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidates(Vec<Vec<SymbolId>>);
 
@@ -536,6 +538,7 @@ impl NameResolver {
             native_slots,
             intrinsics,
             errors: Default::default(),
+            failed_statements: 0,
         }
     }
 
@@ -566,12 +569,18 @@ impl NameResolver {
         }
     }
 
-    /// Resolves `statement`, recording its error instead of returning it so the
-    /// statements after it still resolve. A failed statement stops at its first error.
-    pub fn resolve_statement(&mut self, statement: &ExpressionLocation) {
+    /// Resolves `statement`, recording its errors instead of returning them so
+    /// the statements after it still resolve, and returns whether it resolved:
+    /// it and every statement in it. A name nothing declares is an error that
+    /// doesn't stop it, and resolves to no symbol, as `missing` in `let x =
+    /// missing; x + 1`. Any other error stops the statement it's in.
+    pub fn resolve_statement(&mut self, statement: &ExpressionLocation) -> bool {
+        let failed_before = self.failed_statements;
         if let Err(error) = self.resolve(statement) {
             self.errors.push(error);
+            self.failed_statements += 1;
         }
+        self.failed_statements == failed_before
     }
 
     /// The value symbols bound in the current scope, oldest first. A failed
@@ -610,7 +619,8 @@ impl NameResolver {
         self.references[&node].innermost()
     }
 
-    /// Every symbol the identifier at `node` could mean.
+    /// Every symbol the identifier at `node` could mean: none if nothing
+    /// declares it.
     pub fn reference_candidates(&self, node: NodeId) -> &Candidates {
         &self.references[&node]
     }
@@ -800,7 +810,7 @@ impl NameResolver {
                 for argument in type_arguments {
                     self.resolve_type(argument)?;
                 }
-                let candidates = self.use_name(name, loc.span)?;
+                let candidates = self.use_written_name(name, loc.span);
                 self.references.insert(loc.id, candidates);
                 self.record_use_site(loc.id);
             }
@@ -896,7 +906,7 @@ impl NameResolver {
                 for argument in type_arguments {
                     self.resolve_type(argument)?;
                 }
-                let candidates = self.use_function_name(name, function.span)?;
+                let candidates = self.use_written_function_name(name, function.span);
                 self.references.insert(function.id, candidates);
                 self.record_use_site(function.id);
                 for argument in arguments {
@@ -910,7 +920,7 @@ impl NameResolver {
                 ..
             } => {
                 self.resolve(receiver)?;
-                let candidates = self.use_function_name(member, *member_span)?;
+                let candidates = self.use_written_function_name(member, *member_span);
                 self.getters.insert(loc.id, candidates);
                 self.record_use_site(loc.id);
             }
@@ -1041,6 +1051,30 @@ impl NameResolver {
             }
         }
         Ok(())
+    }
+
+    /// Resolves a name written in the code, as `x` in `x + 1`: every
+    /// candidate it could mean. One that nothing declares is reported, and
+    /// resolves to none.
+    fn use_written_name(&mut self, name: &str, span: Span) -> Candidates {
+        let candidates = self.use_name(name, span);
+        self.or_none(candidates)
+    }
+
+    /// Resolves a function name written in the code, as `len` in `xs.len`,
+    /// as [`Self::use_function_name`] does. One that no function has is
+    /// reported, and resolves to none.
+    fn use_written_function_name(&mut self, name: &str, span: Span) -> Candidates {
+        let candidates = self.use_function_name(name, span);
+        self.or_none(candidates)
+    }
+
+    /// The candidates found, or none, recording the error that found none.
+    fn or_none(&mut self, found: Result<Candidates, NameResolutionError>) -> Candidates {
+        found.unwrap_or_else(|error| {
+            self.errors.push(error);
+            Candidates(Vec::new())
+        })
     }
 
     /// Resolves a use of `name` from the current scope: every candidate it could
@@ -1392,6 +1426,11 @@ impl NameResolver {
 }
 
 impl Candidates {
+    /// Whether there are none, as for a name nothing declares.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The groups, nearest scope first.
     pub fn iter(&self) -> impl Iterator<Item = &Vec<SymbolId>> {
         self.0.iter()
