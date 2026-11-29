@@ -47,7 +47,7 @@ The `=` operator assigns a new value to an existing variable. A variable keeps t
 ```ndc,fails
 let n = 1;   // n is an Int
 n = 2;       // fine
-n = 3.14;    // error: mismatched types: found Float but expected Int
+n = 3.14;    // error: can't assign a Float to `n`, which holds an Int
 ```
 
 So to keep a running total of Floats, start it at `0.0` rather than `0`. The same goes for [augmented assignment](../features/augmented-assignment.md), like `n += 0.5`.
@@ -88,7 +88,7 @@ print(count, name, xs);  // 0 world [1,2,3]
 ```
 
 ```ndc,fails
-let x: Int = "hello";   // ERROR: mismatched types: found String but expected Int
+let x: Int = "hello";   // ERROR: can't assign a String to `x`, which holds an Int
 ```
 
 An annotation is the way to say what an empty list or map will hold:

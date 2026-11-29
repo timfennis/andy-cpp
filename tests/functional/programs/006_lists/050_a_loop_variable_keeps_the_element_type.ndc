@@ -1,6 +1,6 @@
 // A loop variable keeps the element type: `line` is a String, so it can't
 // hold the list `split` returns. Give the list a name of its own.
-// expect-error: mismatched types: found [String] but expected String
+// expect-error: can't assign a [String] to `line`, which holds a String
 for line in ["a b c"] {
     line = line.split(" ");
 }

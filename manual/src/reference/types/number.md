@@ -61,7 +61,7 @@ A variable keeps the type it starts with, so one that starts at `0` stays an `In
 let total = 0.0;
 total += 2.5;          // fine: total is a Float
 let count = 0;
-count += 2.5;          // error: mismatched types: found Float but expected Int
+count += 2.5;          // error: can't assign a Float to `count`, which holds an Int
 ```
 
 Arbitrary-radix literals such as `16r2a` remain `Int` literals and do not accept `n`. The `i` and `j` suffixes create complex `Number` values:

@@ -1,5 +1,5 @@
 // A [Any] could get a String, which the [String] would then hold.
 // Converting goes through `Any`.
-// expect-error: mismatched types: found [String] but expected [Any]
+// expect-error: can't assign a [String] to `anything`, which holds a [Any]
 let words = "a b".split(" ");
 let anything: [Any] = words;

@@ -1,6 +1,6 @@
 // Destructuring assignment used to skip type checks, so an Int-annotated
 // variable could end up holding a String.
-// expect-error: mismatched types
+// expect-error: can't assign a String to `a`, which holds an Int
 let a: Int = 1;
 let b = 2;
 (a, b) = ("s", 2);

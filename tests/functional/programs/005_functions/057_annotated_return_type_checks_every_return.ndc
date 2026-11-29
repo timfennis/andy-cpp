@@ -4,4 +4,4 @@ fn f(x) -> Int {
     if x { return "early"; }
     1
 }
-// expect-error: mismatched types
+// expect-error: can't return a String from `f`, which returns an Int

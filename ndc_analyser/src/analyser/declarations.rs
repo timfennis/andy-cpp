@@ -1,3 +1,4 @@
+use super::assignments::WriteTarget;
 use super::generics::{BodyStart, Generalizing};
 use super::solver::Constraint;
 use super::{Analyser, Returns};
@@ -175,7 +176,10 @@ impl Analyser {
         }
 
         self.return_type_stack.push(Returns {
-            annotated: annotated_return.clone(),
+            function: name.map(str::to_string),
+            annotated: annotated_return
+                .clone()
+                .zip(return_annotation.map(TypeExpr::span)),
             joined: None,
         });
         // A function body starts outside of any loop: `break` can't
@@ -218,7 +222,7 @@ impl Analyser {
                 ));
                 self.vars.unify(returns, &StaticType::Error);
             } else {
-                self.emit_rejected_write(returns, &inferred_return, span, false);
+                self.emit_rejected_write(returns, &inferred_return, span, None);
             }
         }
 
@@ -491,16 +495,19 @@ impl Analyser {
         span: Span,
     ) {
         match &lvalue.pattern {
-            BindingPattern::Identifier { span, .. } => {
+            BindingPattern::Identifier { .. } => {
                 // The value is checked like an assignment to the annotated
                 // variable, so `let o: Option<Int> = None` settles `None`.
-                if let Some(expected_type) = &expected_type {
-                    self.check_write(expected_type, &found_type, *span);
+                let symbol = self.resolver.declared_symbol(lvalue.id);
+                if let Some(expected_type) = &expected_type
+                    && !self.accepts_write(expected_type, &found_type)
+                {
+                    let target = Some(WriteTarget::Variable(symbol));
+                    self.emit_rejected_write(expected_type, &found_type, span, target);
                 }
 
                 // An annotation decides the type, or else the value does.
                 let typ = expected_type.unwrap_or(found_type);
-                let symbol = self.resolver.declared_symbol(lvalue.id);
                 self.types.declare(symbol, typ.clone());
                 self.picks.variables.insert(lvalue.id, symbol);
                 self.result.analysis.variable_types.insert(lvalue.id, typ);

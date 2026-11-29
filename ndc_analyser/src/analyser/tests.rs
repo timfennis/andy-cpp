@@ -101,7 +101,7 @@ fn destructuring_assignment_checks_each_target() {
     assert_analysis_error(
         "let a: Int = 1; let b = 2; (a, b) = (\"s\", 2);",
         vec![],
-        "mismatched types",
+        "can't assign a String to `a`, which holds an Int",
     );
     assert_analysis_error(
         "let a = 1; let b = 2; (a, b) = (1, 2, 3);",
@@ -187,7 +187,7 @@ fn annotated_identifier_augmented_assignment_rejects_widening() {
     assert_analysis_error(
         "let x: Int = 3; x += 0.5;",
         vec![("+".to_string(), add)],
-        "mismatched types: found Float but expected Int",
+        "can't assign a Float to `x`, which holds an Int",
     );
 }
 
@@ -253,7 +253,7 @@ fn annotated_declaration_rejects_a_mismatched_container_literal() {
     assert_analysis_error(
         "let x: %{Int: Int} = %{\"a\": 1};",
         vec![],
-        "mismatched types: found %{String: Int} but expected %{Int: Int}",
+        "can't assign a %{String: Int} to `x`, which holds a %{Int: Int}",
     );
 }
 
@@ -469,14 +469,15 @@ fn a_variable_keeps_its_inferred_type() {
     .concat();
     let scalar = "mismatched types: found Float but expected Int";
     let list = "mismatched types: found [Float] but expected [Int]";
+    let variable = |name| format!("can't assign a Float to `{name}`, which holds an Int");
     for (source, expected) in [
-        ("let x = one(); x = 0.5;", scalar),
-        ("let x = one(); x += 0.5;", scalar),
+        ("let x = one(); x = 0.5;", &*variable("x")),
+        ("let x = one(); x += 0.5;", &variable("x")),
         (
             "let a = one(); let b = one(); (a, b) = (0.5, one());",
-            scalar,
+            &variable("a"),
         ),
-        ("for x in [one()] { x = 0.5; }", scalar),
+        ("for x in [one()] { x = 0.5; }", &variable("x")),
         ("let values = [one()]; values[0] = 0.5;", scalar),
         ("let values = [one()]; values[0..1] = [0.5];", list),
         ("let values = [one()]; values[0] += 0.5;", scalar),
@@ -500,7 +501,7 @@ fn an_any_value_takes_a_cast_to_be_stored_in_a_typed_variable() {
     )];
     assert_eq!(
         errors("let x = 3; x = anything(); x", any_value.clone()),
-        vec!["mismatched types: found Any but expected Int"]
+        vec!["can't assign an Any to `x`, which holds an Int"]
     );
     assert_eq!(
         analyse_last_type_with_globals(
@@ -667,7 +668,7 @@ fn a_function_annotation_types_a_variable() {
     );
     assert_eq!(
         errors("let f: fn(Int) -> Int = fn(x: String) => x;", vec![]),
-        vec!["mismatched types: found fn(String) -> String but expected fn(Int) -> Int"]
+        vec!["can't assign a fn(String) -> String to `f`, which holds a fn(Int) -> Int"]
     );
 }
 
@@ -1089,7 +1090,7 @@ fn a_field_write_settles_the_receiver_like_a_field_read() {
 fn an_error_shows_what_isnt_known_yet_as_unknown() {
     assert_eq!(
         errors("let f = fn(x) -> Int { [x] };", vec![]),
-        vec!["mismatched types: found [Unknown] but expected Int"]
+        vec!["can't return a [Unknown] from a function that returns an Int"]
     );
 }
 
@@ -1299,7 +1300,7 @@ fn a_return_annotation_settles_what_the_body_left_unknown() {
     // Each value returned has to fit the annotation.
     assert_eq!(
         errors("fn f(x) -> Int { if x { return \"s\"; } 1 }", vec![]),
-        vec!["mismatched types: found String but expected Int"]
+        vec!["can't return a String from `f`, which returns an Int"]
     );
 }
 
@@ -1592,6 +1593,60 @@ fn values_that_share_no_type_are_each_labelled() {
             .map(|(span, note)| (text(*span), note.as_str()))
             .collect::<Vec<_>>(),
         vec![("best", "this is a Float"), ("x", "this is a String")]
+    );
+}
+
+// An assignment that doesn't fit its variable is the value's error, with a
+// note at the name whose declaration gave the variable its type.
+#[test]
+fn an_assignment_that_does_not_fit_points_at_the_declaration() {
+    let source = "let a, b = 0, 0;\nb = \"x\";";
+    let (_, result) = analyse_with_globals(source, vec![]);
+    let [error] = &result.errors[..] else {
+        panic!("one error expected: {:?}", result.errors);
+    };
+    let text = |span: Span| &source[span.range()];
+    assert_eq!(
+        error.to_string(),
+        "can't assign a String to `b`, which holds an Int"
+    );
+    assert_eq!(text(error.span()), "\"x\"");
+    assert_eq!(error.label(), Some("this is a String"));
+    assert_eq!(
+        error
+            .notes()
+            .iter()
+            .map(|(span, note)| (text(*span), note.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("b", "`b` is declared as an Int here")]
+    );
+    // The help about writing a number with a `.` is only for numbers.
+    assert_eq!(error.help_text(), None);
+}
+
+// A value a function returns that doesn't fit its annotation is the
+// value's error, with a note at the annotation: here the body's last value.
+#[test]
+fn a_return_that_does_not_fit_points_at_the_annotation() {
+    let source = "fn f() -> Int { let y = 1; \"x\" }";
+    let (_, result) = analyse_with_globals(source, vec![]);
+    let [error] = &result.errors[..] else {
+        panic!("one error expected: {:?}", result.errors);
+    };
+    let text = |span: Span| &source[span.range()];
+    assert_eq!(
+        error.to_string(),
+        "can't return a String from `f`, which returns an Int"
+    );
+    assert_eq!(text(error.span()), "\"x\"");
+    assert_eq!(error.label(), Some("this is a String"));
+    assert_eq!(
+        error
+            .notes()
+            .iter()
+            .map(|(span, note)| (text(*span), note.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("Int", "`f` is declared to return an Int here")]
     );
 }
 
@@ -1993,7 +2048,7 @@ fn an_error_after_a_failed_call_is_still_reported() {
         ),
         vec![
             "No function called 'len' found that matches the arguments 'Bool'",
-            "mismatched types: found Int but expected String",
+            "can't assign an Int to `s`, which holds a String",
             "No function called 'sum' found that matches the arguments '[String]'",
         ]
     );

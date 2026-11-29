@@ -1,2 +1,2 @@
 fn bad() -> Int { "hello" }
-// expect-error: mismatched types
+// expect-error: can't return a String from `bad`, which returns an Int

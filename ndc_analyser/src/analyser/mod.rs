@@ -21,7 +21,7 @@ pub(crate) mod generics;
 mod instances;
 mod solver;
 
-use assignments::DeferredWrite;
+use assignments::{DeferredWrite, WriteTarget};
 use declarations::FunctionDeclaration;
 pub use generics::tied_natives;
 use instances::{Cast, GenericUse, Pending, Scheme};
@@ -176,8 +176,10 @@ pub struct Analyser {
 /// What a function returns.
 #[derive(Debug)]
 pub(super) struct Returns {
-    /// Its annotated return type.
-    annotated: Option<StaticType>,
+    /// Its name, if it has one.
+    function: Option<String>,
+    /// Its annotated return type, with where the annotation is.
+    annotated: Option<(StaticType, Span)>,
     /// The type its values have in common, without an annotation, with
     /// where the first of them is.
     joined: Option<(StaticType, Span)>,
@@ -698,7 +700,8 @@ impl Analyser {
             Expression::Assignment { l_value, r_value } => {
                 let old_type = self.analyse_assignment_target(l_value, *span);
                 let new_type = self.analyse_expr(r_value);
-                self.validate_assignment_write(l_value, &old_type, &new_type, *span);
+                // A write that doesn't fit is the value's error.
+                self.validate_assignment_write(l_value, &old_type, &new_type, r_value.span);
 
                 StaticType::unit()
             }
@@ -1105,8 +1108,14 @@ impl Analyser {
     /// type, and each value it returns has to fit it. Without one, it
     /// returns the type its values join as, as with [`Self::join`].
     fn add_return(&mut self, returns: &mut Returns, value: &ExpressionLocation, typ: StaticType) {
-        if let Some(annotated) = &returns.annotated {
-            self.check_write(annotated, &typ, value.span);
+        if let Some((annotated, annotation)) = &returns.annotated {
+            if !self.accepts_write(annotated, &typ) {
+                let target = WriteTarget::Return {
+                    function: returns.function.clone(),
+                    annotation: *annotation,
+                };
+                self.emit_rejected_write(annotated, &typ, value_span(value), Some(target));
+            }
             return;
         }
         returns.joined = Some(match returns.joined.take() {

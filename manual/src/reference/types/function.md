@@ -147,7 +147,7 @@ print(count([1, 2]));   // 2
 If the body returns a value that doesn't fit the return type, you get an error before the program runs:
 
 ```ndc,fails
-fn bad() -> Int { "hello" }   // error: mismatched types
+fn bad() -> Int { "hello" }   // error: can't return a String from `bad`, which returns an Int
 ```
 
 A function that returns values of different types, like a String in one place and an Int in another, has to say that it returns `Any`:

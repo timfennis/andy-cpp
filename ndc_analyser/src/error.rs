@@ -294,6 +294,78 @@ impl AnalysisError {
         }
     }
 
+    /// A value of type `found` assigned to the variable `name`, which holds
+    /// values of type `expected`, as in `let x = 0; x = "a"`: the error is
+    /// at the value, with a note where `name` is declared, which decided
+    /// its type.
+    pub(crate) fn assigned_to_variable(
+        name: &str,
+        found: &StaticType,
+        expected: &StaticType,
+        span: Span,
+        declared_at: Option<Span>,
+    ) -> Self {
+        let error = Self {
+            text: format!(
+                "can't assign {} to `{name}`, which holds {}",
+                with_article(found),
+                with_article(expected)
+            ),
+            label: Some(format!("this is {}", with_article(found))),
+            ..Self::mismatched_types(found, expected, span)
+        };
+        match declared_at {
+            Some(declared_at) => error.with_note(
+                declared_at,
+                &format!("`{name}` is declared as {} here", with_article(expected)),
+            ),
+            None => error,
+        }
+    }
+
+    /// A value of type `found` that a function returns, where it's
+    /// annotated at `annotation` to return values of type `expected`, as in
+    /// `fn f() -> Int { "a" }`: the error is at the value, with a note at
+    /// the annotation. `function` is the function's name, if it has one.
+    pub(crate) fn returned_from_function(
+        function: Option<&str>,
+        found: &StaticType,
+        expected: &StaticType,
+        span: Span,
+        annotation: Span,
+    ) -> Self {
+        let (text, note) = match function {
+            Some(name) => (
+                format!(
+                    "can't return {} from `{name}`, which returns {}",
+                    with_article(found),
+                    with_article(expected)
+                ),
+                format!(
+                    "`{name}` is declared to return {} here",
+                    with_article(expected)
+                ),
+            ),
+            None => (
+                format!(
+                    "can't return {} from a function that returns {}",
+                    with_article(found),
+                    with_article(expected)
+                ),
+                format!(
+                    "the function is declared to return {} here",
+                    with_article(expected)
+                ),
+            ),
+        };
+        Self {
+            text,
+            label: Some(format!("this is {}", with_article(found))),
+            ..Self::mismatched_types(found, expected, span)
+        }
+        .with_note(annotation, &note)
+    }
+
     /// Two values that have to be of one type and aren't, as the elements
     /// of `[1, "a"]` or the branches of `if c { 1 } else { "a" }`, with a
     /// label at each.
@@ -767,10 +839,13 @@ impl AnalysisError {
     }
 }
 
-/// `typ` with `a` or `an` before it, as in `an Int` or `a [String]`.
+/// `typ` with `a` or `an` before it, as in `an Int` or `a [String]`, but
+/// for `()`, which takes none.
 fn with_article(typ: &StaticType) -> String {
     let typ = typ.to_string();
-    if typ.starts_with(['A', 'E', 'I', 'O', 'U']) {
+    if typ == "()" {
+        typ
+    } else if typ.starts_with(['A', 'E', 'I', 'O', 'U']) {
         format!("an {typ}")
     } else {
         format!("a {typ}")

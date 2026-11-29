@@ -104,7 +104,7 @@ Anything can go into an `Any`, but to get a value back out you need a [cast](../
 
 ```ndc,fails
 let a: Any = 5;
-let n: Int = a;  // error: mismatched types: found Any but expected Int
+let n: Int = a;  // error: can't assign an Any to `n`, which holds an Int
 ```
 
 ```ndc
