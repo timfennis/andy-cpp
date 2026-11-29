@@ -1761,7 +1761,7 @@ impl Analyser {
     /// Whether `call` is an arithmetic operator or a comparison, whose
     /// operands are numbers of one type.
     fn is_number_operator(call: &CallConstraint) -> bool {
-        matches!(call.kind, CallKind::Operator | CallKind::Comparison)
+        matches!(call.kind, CallKind::Operator | CallKind::Whole)
             && match call.arguments.len() {
                 1 => call.name == "-",
                 2 => matches!(

@@ -6,25 +6,26 @@ use std::borrow::Cow;
 
 /// Whether a call site can fall back to element-wise tuple broadcast when no
 /// scalar overload matches the argument types directly. Operator syntax
-/// (`a + b`, `-x`, `op=`) is an `Operator`, but for a comparison, and
-/// everything else (`f(x)`, dot calls, indexing) is `Regular`.
+/// (`a + b`, `-x`, `op=`) is an `Operator`, but for one that takes whole
+/// values, and everything else (`f(x)`, dot calls, indexing) is `Regular`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallKind {
     Regular,
     Operator,
-    /// A comparison, `<`, `<=`, `>`, `>=`, `<=>` or `>=<`, which compares
-    /// whole values and never applies to each element of a tuple: two tuples
-    /// no overload compares, as tuples of two kinds of number, are a type
-    /// error, not a tuple of what each pair of elements gives.
-    Comparison,
+    /// An operator that takes tuples whole and never applies to each of
+    /// their elements: a comparison, `<`, `<=`, `>`, `>=`, `<=>` or `>=<`,
+    /// and `++`, which concatenates tuples. Two tuples no overload compares,
+    /// as tuples of two kinds of number, are a type error, not a tuple of
+    /// what each pair of elements gives, and so is `("a", "b") ++ "c"`.
+    Whole,
 }
 
 impl CallKind {
     /// The kind of a call written with the operator `name`.
     #[must_use]
     pub fn of_operator(name: &str) -> Self {
-        if matches!(name, "<" | "<=" | ">" | ">=" | "<=>" | ">=<") {
-            Self::Comparison
+        if matches!(name, "<" | "<=" | ">" | ">=" | "<=>" | ">=<" | "++") {
+            Self::Whole
         } else {
             Self::Operator
         }

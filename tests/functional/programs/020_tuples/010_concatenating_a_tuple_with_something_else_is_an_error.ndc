@@ -1,0 +1,4 @@
+// `++` takes tuples whole, as the comparisons do: a tuple and a string don't
+// concatenate, and `++` doesn't apply to each element instead.
+// expect-error: No function called '++' found that matches the arguments '(String, String), String'
+print(("a", "b") ++ "c");
