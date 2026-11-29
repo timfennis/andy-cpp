@@ -178,8 +178,9 @@ pub struct Analyser {
 pub(super) struct Returns {
     /// Its annotated return type.
     annotated: Option<StaticType>,
-    /// The type its values have in common, without an annotation.
-    joined: Option<StaticType>,
+    /// The type its values have in common, without an annotation, with
+    /// where the first of them is.
+    joined: Option<(StaticType, Span)>,
 }
 
 impl Analyser {
@@ -759,7 +760,12 @@ impl Analyser {
                     return StaticType::unit();
                 };
                 let false_type = self.analyse_expr(on_false);
-                self.join(&true_type, &false_type, *span)
+                self.join(
+                    &true_type,
+                    &false_type,
+                    [value_span(on_true), value_span(on_false)],
+                    *span,
+                )
             }
             Expression::While {
                 expression,
@@ -789,7 +795,10 @@ impl Analyser {
                         ..
                     } => {
                         let typ = self.analyse_expr(default);
-                        Some(self.constrain_default_value(typ, default.span))
+                        Some((
+                            self.constrain_default_value(typ, default.span),
+                            default.span,
+                        ))
                     }
                     _ => None,
                 };
@@ -797,10 +806,17 @@ impl Analyser {
                     // Reads can produce the default value, so it's one of the
                     // map's values: `%{:"none", x: x for x in xs}` holds
                     // Strings as well as what `xs` does.
-                    (StaticType::Map { key, value }, Some(default)) => StaticType::Map {
-                        key,
-                        value: Box::new(self.join(&value, &default, *span)),
-                    },
+                    (StaticType::Map { key, value }, Some((default, default_span))) => {
+                        StaticType::Map {
+                            key,
+                            value: Box::new(self.join(
+                                &value,
+                                &default,
+                                [*span, default_span],
+                                *span,
+                            )),
+                        }
+                    }
                     (typ, _) => typ,
                 }
             }
@@ -1083,8 +1099,20 @@ impl Analyser {
             return;
         }
         returns.joined = Some(match returns.joined.take() {
-            Some(joined) => self.join(&joined, &typ, value.span),
-            None => typ,
+            Some((joined, first)) => (
+                self.join(&joined, &typ, [first, value_span(value)], value.span),
+                first,
+            ),
+            None => (typ, value_span(value)),
         });
+    }
+}
+
+/// Where the value of `expression` comes from: the last statement of a
+/// block, as `x` in `{ let x = 1; x }`, or else the expression itself.
+fn value_span(expression: &ExpressionLocation) -> Span {
+    match &expression.expression {
+        Expression::Block { statements } => statements.last().map_or(expression.span, value_span),
+        _ => expression.span,
     }
 }

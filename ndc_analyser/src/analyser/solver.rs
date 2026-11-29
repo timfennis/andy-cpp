@@ -106,10 +106,12 @@ pub(super) enum Constraint {
     /// wholly unknown: the branches' types and then the result's. If an
     /// `Any` was expected of the `if` in a generic function's body before
     /// that, a copy of it for a call is told so by `expects_any`: see
-    /// [`crate::types::TypeVars::mark_join`].
+    /// [`crate::types::TypeVars::mark_join`]. With where each branch is,
+    /// and where the `if` is.
     Join {
         types: [StaticType; 3],
         expects_any: bool,
+        branches: [Span; 2],
         span: Span,
     },
 }
@@ -193,10 +195,12 @@ impl Constraint {
             Self::Join {
                 types,
                 expects_any,
+                branches,
                 span,
             } => Self::Join {
                 types: types.clone().map(|typ| replace(&typ)),
                 expects_any: *expects_any,
+                branches: *branches,
                 span: *span,
             },
         }
@@ -577,8 +581,15 @@ impl Analyser {
     /// one is expected, and an error where not.
     /// A branch nothing is known about yet waits, so a lambda's parameter
     /// isn't fixed by the branch next to it: in `fn(x) => if c { x } else
-    /// { 0 }`, `x` can still be a `String`.
-    pub(super) fn join(&mut self, a: &StaticType, b: &StaticType, span: Span) -> StaticType {
+    /// { 0 }`, `x` can still be a `String`. `branches` are where `a` and `b`
+    /// are, and `span` where the `if` is.
+    pub(super) fn join(
+        &mut self,
+        a: &StaticType,
+        b: &StaticType,
+        branches: [Span; 2],
+        span: Span,
+    ) -> StaticType {
         let (a, b) = (self.vars.resolve(a), self.vars.resolve(b));
         match (&a, &b) {
             (StaticType::Never, _) => b,
@@ -589,21 +600,28 @@ impl Analyser {
                 self.wait(Constraint::Join {
                     types: [a, b, result.clone()],
                     expects_any: false,
+                    branches,
                     span,
                 });
                 result
             }
-            _ => self.join_known(&a, &b, span),
+            _ => self.join_known(&a, &b, branches, span),
         }
     }
 
     /// [`Self::join`] of two types that aren't wholly unknown: the type
     /// they are once made the same, or a literal's type holding both.
-    fn join_known(&mut self, a: &StaticType, b: &StaticType, span: Span) -> StaticType {
+    fn join_known(
+        &mut self,
+        a: &StaticType,
+        b: &StaticType,
+        [a_span, b_span]: [Span; 2],
+        span: Span,
+    ) -> StaticType {
         if self.vars.attempt(|vars| vars.unify(a, b)) {
             return self.vars.resolve(a);
         }
-        self.fresh_holding(vec![(a.clone(), span), (b.clone(), span)], span)
+        self.fresh_holding(vec![(a.clone(), a_span), (b.clone(), b_span)], span)
     }
 
     /// Commits `call` to `picked` while its arguments still have unknown
@@ -1277,6 +1295,7 @@ impl Analyser {
             }
             Constraint::Join {
                 types: [a, b, result],
+                branches,
                 span,
                 ..
             } => {
@@ -1303,7 +1322,7 @@ impl Analyser {
                 }
                 let joined = match (&a, &b) {
                     (StaticType::Never, other) | (other, StaticType::Never) => other.clone(),
-                    _ => self.join_known(&a, &b, *span),
+                    _ => self.join_known(&a, &b, *branches, *span),
                 };
                 // Branches that share no type are an `Any` where one was
                 // expected of the `if` while they weren't known.

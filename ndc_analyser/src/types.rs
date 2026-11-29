@@ -166,13 +166,13 @@ pub(crate) struct TypeVars {
 }
 
 /// Two values of a literal that share no type, as `1` and `"a"` in `[1,
-/// "a"]`, with where the literal is.
+/// "a"]`, each with where it is, and where the literal is.
 #[derive(Debug, Clone)]
 pub(crate) struct Unshared {
     /// The literal's element type, as it was made.
     pub(crate) literal: TypeVar,
-    pub(crate) first: StaticType,
-    pub(crate) second: StaticType,
+    pub(crate) first: (StaticType, Span),
+    pub(crate) second: (StaticType, Span),
     pub(crate) span: Span,
 }
 
@@ -301,7 +301,7 @@ mod tests {
         let unshared = vars.take_unshared();
         assert_eq!(unshared.len(), 1);
         assert_eq!(
-            (&unshared[0].first, &unshared[0].second),
+            (&unshared[0].first.0, &unshared[0].second.0),
             (&StaticType::String, &StaticType::Int)
         );
     }
