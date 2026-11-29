@@ -31,7 +31,7 @@ impl Analyser {
                 self.vars.resolve(&stored_type),
                 self.vars.resolve(&right_type),
             ],
-            CallKind::Operator,
+            CallKind::of_operator(operation),
             operation,
             span,
         );

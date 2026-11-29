@@ -1055,13 +1055,13 @@ fn a_waiting_call_does_not_commit_to_a_narrower_overload_too_early() {
 #[test]
 fn a_failed_op_assignment_is_reported_once() {
     let globals = [
-        natives(&[("++", "(String, String) -> String")]),
+        natives(&[("+", "(String, String) -> String")]),
         index_natives(),
     ]
     .concat();
     assert_eq!(
-        errors("let g = fn(xs) { xs[0] ++= \"a\"; }; g([1]);", globals),
-        vec!["No function called '++' found that matches the arguments 'Int, String'"]
+        errors("let g = fn(xs) { xs[0] += \"a\"; }; g([1]);", globals),
+        vec!["No function called '+' found that matches the arguments 'Int, String'"]
     );
 }
 
@@ -1124,11 +1124,11 @@ fn a_waiting_call_does_not_commit_to_an_overload_taking_any_instead() {
 
 #[test]
 fn an_operator_waits_while_an_operand_could_still_be_a_tuple() {
-    // `x ++ "!"` could also apply to each string of a tuple.
-    let globals = natives(&[("++", "(String, String) -> String")]);
+    // `x + "!"` could also apply to each string of a tuple.
+    let globals = natives(&[("+", "(String, String) -> String")]);
     assert_eq!(
         analyse_last_type_with_globals(
-            "let suffix = fn(x) => x ++ \"!\"; suffix((\"a\", \"b\"))",
+            "let suffix = fn(x) => x + \"!\"; suffix((\"a\", \"b\"))",
             globals
         ),
         StaticType::Tuple(vec![StaticType::String, StaticType::String])
