@@ -93,6 +93,24 @@ impl AnalysisError {
         self
     }
 
+    /// Whether `other` says what this error says, where it says it, but for
+    /// its notes.
+    pub(crate) fn says_the_same_at_the_same_place(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.span == other.span
+            && self.label == other.label
+            && self.help_text == other.help_text
+    }
+
+    /// Adds the notes of `other` that this error doesn't have yet.
+    pub(crate) fn add_notes_of(&mut self, other: Self) {
+        for note in other.notes {
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
+    }
+
     /// What a function that returns a set, where a function returning any
     /// kind of sequence is expected, is told.
     pub(crate) const SET_RETURNED_AS_SEQUENCE: &str = "a function that returns a set doesn't give its elements here: return `.keys()`, a list of them";

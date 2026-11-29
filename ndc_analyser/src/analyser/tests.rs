@@ -1550,6 +1550,25 @@ fn an_error_in_a_generic_body_is_the_outermost_calls() {
     );
 }
 
+#[test]
+fn one_call_gets_one_error_for_each_message_with_a_note_at_each_place() {
+    let source = "fn f(x) { x + 1; x + 2 } f(\"a\");";
+    let (_, result) = analyse_with_globals(source, ambiguous_plus());
+    let [error] = &result.errors[..] else {
+        panic!("one error expected: {:?}", result.errors);
+    };
+    let text = |span: Span| &source[span.range()];
+    assert_eq!(text(error.span()), "f(\"a\")");
+    assert_eq!(
+        error
+            .notes()
+            .iter()
+            .map(|(span, note)| (text(*span), note.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("x + 1", "`f` needs this"), ("x + 2", "`f` needs this")]
+    );
+}
+
 // Each of two values that share no type is labelled with its type: here
 // the returns of a generic function, found while checking a call of it.
 #[test]

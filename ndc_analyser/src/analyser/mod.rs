@@ -373,7 +373,11 @@ impl Analyser {
     /// the rest of the program is still checked. An error in a generic
     /// function's body, found by a copy of its constraints at a call or by
     /// the instance a call needs, is the call's: it's reported there, with
-    /// notes pointing into the function. The same error is reported once.
+    /// notes pointing into the function. The same error is reported once,
+    /// and so is an error a call already got for another place in the
+    /// function, with a note at each: in `fn f(t) => (t[0], t[1]); f(1)`,
+    /// `f(1)` gets one error that `[]` can't index an Int, with notes at
+    /// `t[0]` and `t[1]`.
     fn emit(&mut self, err: AnalysisError) {
         let mut calls = self
             .recording
@@ -384,9 +388,14 @@ impl Analyser {
                 .flat_map(|frames| frames.iter())
                 .map(|frame| (frame.name.clone(), frame.call)),
         );
+        let through_calls = !calls.is_empty();
         let err = err.through_calls(calls.iter().map(|(name, call)| (name.as_str(), *call)));
-        if !self.result.errors.contains(&err) {
-            self.result.errors.push(err);
+        let known = self.result.errors.iter_mut().find(|known| {
+            **known == err || (through_calls && known.says_the_same_at_the_same_place(&err))
+        });
+        match known {
+            Some(known) => known.add_notes_of(err),
+            None => self.result.errors.push(err),
         }
     }
 
