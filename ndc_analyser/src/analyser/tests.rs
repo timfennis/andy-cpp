@@ -286,7 +286,16 @@ fn map_default_value_contributes_to_value_type() {
 /// declaration: the names it declared are bound as failed, so using them adds
 /// no second error.
 fn assert_one_error_then_failed(source: &str, expected: &str) {
-    let (last_type, result) = analyse_with_globals(source, vec![]);
+    assert_one_error_then_failed_with(source, vec![], expected);
+}
+
+/// As [`assert_one_error_then_failed`], with `globals` declared.
+fn assert_one_error_then_failed_with(
+    source: &str,
+    globals: Vec<(String, StaticType)>,
+    expected: &str,
+) {
+    let (last_type, result) = analyse_with_globals(source, globals);
     assert_eq!(result.errors.len(), 1, "errors: {:?}", result.errors);
     assert!(
         result.errors[0].to_string().contains(expected),
@@ -319,12 +328,12 @@ fn an_annotated_name_the_value_has_no_part_for_keeps_its_annotation() {
 }
 
 #[test]
-fn a_statement_with_an_unknown_name_binds_its_declarations_as_failed() {
+fn a_name_nothing_declares_is_a_failed_check() {
     for source in [
-        "fn f() { missing; } let g = f; g",
-        "fn f() { missing; } f()",
+        "fn f() { missing } let g = f; g",
+        "fn f() { missing } f()",
         // Read from inside another function.
-        "fn f() { missing; } fn g() { f } g()",
+        "fn f() { missing } fn g() { f } g()",
         "let a = missing; a",
         "let (a, b) = missing; b",
     ] {
@@ -333,6 +342,42 @@ fn a_statement_with_an_unknown_name_binds_its_declarations_as_failed() {
             "Identifier missing has not previously been declared",
         );
     }
+    // The rest of the statement is analysed, so what it pushes is failed.
+    for source in [
+        "let xs = []; for x in [1] { let y = x.missing; xs.push(y); } xs",
+        "let xs = []; for x in [1] { xs.push(missing(x)); } xs",
+    ] {
+        assert_one_error_then_failed_with(
+            source,
+            natives(&[("push", "<T>([T], T)")]),
+            "Identifier missing has not previously been declared",
+        );
+    }
+}
+
+#[test]
+fn every_name_nothing_declares_is_reported() {
+    let (_, result) = analyse_with_globals("let x = missing(other);", vec![]);
+    let errors = result
+        .errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        errors,
+        [
+            "Identifier missing has not previously been declared",
+            "Identifier other has not previously been declared",
+        ]
+    );
+}
+
+#[test]
+fn a_statement_that_fails_to_resolve_binds_its_declarations_as_failed() {
+    assert_one_error_then_failed(
+        "fn f(a, a) { a } let g = f; g",
+        "Illegal redefinition of parameter a",
+    );
 }
 
 #[test]

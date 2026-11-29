@@ -84,6 +84,10 @@ impl Analyser {
         type_arguments: Vec<StaticType>,
         span: Span,
     ) -> StaticType {
+        // A name nothing declares was reported where it's written.
+        if self.resolver.reference_candidates(id).is_empty() {
+            return StaticType::Error;
+        }
         let symbol = self.resolver.innermost_reference(id);
         let mut groups = self.overloaded_function_groups(id, symbol);
         let reachable = groups.concat();

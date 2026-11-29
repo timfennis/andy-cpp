@@ -590,7 +590,7 @@ mod tests {
         assert!(renamed("let x$0 = 1;", "fn").is_err());
         assert!(renamed("let x$0 = 1;", "a b").is_err());
         // A name the resolver didn't get to might be one of the renamed.
-        assert!(renamed("let x$0 = 1;\nprint(missing, x);", "y").is_err());
+        assert!(renamed("let x$0 = 1;\nfn f(a, a) { x }", "y").is_err());
     }
 
     #[test]
