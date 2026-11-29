@@ -130,15 +130,22 @@ function position(doc, pos) {
   return { line: line.number - 1, character: pos - line.from };
 }
 
+// Each error, and what it says at each place that explains it (its related
+// information, as `this is an Int` at one of two values that share no type)
+// as an info marked there.
 async function diagnostics(view, language) {
   const doc = view.state.doc;
   const found = (await language.diagnostics(doc.toString())) ?? [];
-  return found.map((d) => ({
-    from: offset(doc, d.range.start),
-    to: offset(doc, d.range.end),
-    severity: "error",
-    message: d.message,
-  }));
+  const marked = (range, severity, message) => ({
+    from: offset(doc, range.start),
+    to: offset(doc, range.end),
+    severity,
+    message,
+  });
+  return found.flatMap((d) => [
+    marked(d.range, "error", d.message),
+    ...(d.relatedInformation ?? []).map((r) => marked(r.location.range, "info", r.message)),
+  ]);
 }
 
 // LSP completion item kinds to the names CodeMirror styles them by.

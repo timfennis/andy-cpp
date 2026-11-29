@@ -86,7 +86,8 @@ impl DocumentState {
     /// in place via [`set_analysis`](Self::set_analysis).
     #[cfg(test)]
     pub fn analysed(source: &str) -> Self {
-        let (_, analysed) = crate::document::analyse(ndc_stdlib::register, source);
+        let (_, analysed) =
+            crate::document::analyse(ndc_stdlib::register, &crate::document::untitled(), source);
         let mut state = Self::from_source(source.to_string());
         state.set_analysis(analysed.expect("the source parses"));
         state

@@ -1,6 +1,6 @@
 use ls_types::{
     CompletionResponse, Diagnostic, DocumentHighlight, DocumentSymbol, Hover, InlayHint, Position,
-    Range, TextEdit,
+    Range, TextEdit, Uri,
 };
 use ndc_analysis::Analysis;
 use ndc_core::FunctionRegistry;
@@ -10,6 +10,7 @@ use ndc_lexer::{Lexer, SourceId};
 use ndc_parser::ExpressionLocation;
 #[cfg(feature = "server")]
 use ndc_parser::Parser;
+use std::str::FromStr;
 
 use crate::diagnostics;
 use crate::features::completion::FunctionInfo;
@@ -47,12 +48,17 @@ pub(crate) fn parses(text: &str) -> bool {
         .is_ok_and(|tokens| Parser::from_tokens(tokens).parse().is_ok())
 }
 
-/// What one analysis of `text` produced: the diagnostics to show, and what
-/// the analysis worked out when the text parsed.
-pub(crate) fn analyse(configure: Configure, text: &str) -> (Vec<Diagnostic>, Option<Analysed>) {
+/// What one analysis of `text`, the text of the document at `uri`, produced:
+/// the diagnostics to show, and what the analysis worked out when the text
+/// parsed.
+pub(crate) fn analyse(
+    configure: Configure,
+    uri: &Uri,
+    text: &str,
+) -> (Vec<Diagnostic>, Option<Analysed>) {
     let mut interpreter = interpreter(configure);
     let analysed = interpreter.analyse_str(text);
-    let diagnostics = diagnostics::analysis_diagnostics(text, &analysed);
+    let diagnostics = diagnostics::analysis_diagnostics(text, uri, &analysed);
     let analysed = analysed.ok().map(|(ast, result)| {
         let resolver = interpreter.into_resolver();
         Analysed {
@@ -62,6 +68,12 @@ pub(crate) fn analyse(configure: Configure, text: &str) -> (Vec<Diagnostic>, Opt
         }
     });
     (diagnostics, analysed)
+}
+
+/// The URI of a text that isn't a file, as the playground's, which the
+/// related information of its diagnostics names.
+pub(crate) fn untitled() -> Uri {
+    Uri::from_str("untitled:document").expect("a valid uri")
 }
 
 /// One document and the language features over it, for a caller that holds
@@ -78,6 +90,8 @@ pub(crate) fn analyse(configure: Configure, text: &str) -> (Vec<Diagnostic>, Opt
 /// ```
 pub struct Document {
     configure: Configure,
+    /// What its diagnostics' related information names it: [`untitled`].
+    uri: Uri,
     functions: Vec<FunctionInfo>,
     state: DocumentState,
 }
@@ -87,6 +101,7 @@ impl Document {
     pub fn new(configure: Configure) -> Self {
         Self {
             configure,
+            uri: untitled(),
             functions: FunctionInfo::collect(&interpreter(configure)),
             state: DocumentState::from_source(String::new()),
         }
@@ -97,7 +112,7 @@ impl Document {
     /// that did worked out, and the AST-backed features return nothing.
     pub fn set_text(&mut self, text: &str) -> Vec<Diagnostic> {
         self.state.set_source(text);
-        let (diagnostics, analysed) = analyse(self.configure, text);
+        let (diagnostics, analysed) = analyse(self.configure, &self.uri, text);
         if let Some(analysed) = analysed {
             self.state.set_analysis(analysed);
         }

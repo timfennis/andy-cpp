@@ -334,7 +334,7 @@ impl Worker<'_> {
         // A bug in the analyser mustn't end this thread, or diagnostics would
         // stop for the rest of the session: skip the text instead.
         let Ok((diagnostics, analysed)) = panic::catch_unwind(AssertUnwindSafe(|| {
-            document::analyse(self.configure, &job.text)
+            document::analyse(self.configure, &job.uri, &job.text)
         })) else {
             notify::<LogMessage>(
                 self.sender,
