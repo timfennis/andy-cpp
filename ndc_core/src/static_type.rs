@@ -58,6 +58,13 @@ pub enum StaticType {
     List(Box<Self>),
     String,
     Tuple(Vec<Self>),
+    /// The elements of a tuple spread into a tuple, as `..R` is in
+    /// `first<A, ..R>((A, ..R)) -> A`, where `R` is a tuple type: a
+    /// `(Int, String, Bool)` is a `(A, ..R)` with `A` an Int and `R` a
+    /// `(String, Bool)`. It's only ever an element of a tuple in a built-in's
+    /// signature. Once what it spreads is a known tuple, the tuple holding
+    /// it has those elements in its place: see [`Self::replace`].
+    Spread(Box<Self>),
     Map {
         key: Box<Self>,
         value: Box<Self>,
@@ -337,9 +344,18 @@ impl StaticType {
             | (Self::MinHeap(a), Self::MinHeap(p))
             | (Self::MaxHeap(a), Self::MaxHeap(p))
             | (Self::Deque(a), Self::Deque(p)) => matches(a, p),
-            (Self::Tuple(a), Self::Tuple(p)) => {
-                a.len() == p.len() && a.iter().zip(p).all(|(a, p)| matches(a, p))
-            }
+            (Self::Tuple(a), Self::Tuple(p)) => match Self::split_spread(p) {
+                // What's spread is a type parameter, which any elements are.
+                Some((prefix, _, suffix)) => {
+                    a.len() >= prefix.len() + suffix.len()
+                        && a.iter().zip(prefix).all(|(a, p)| matches(a, p))
+                        && a.iter()
+                            .rev()
+                            .zip(suffix.iter().rev())
+                            .all(|(a, p)| matches(a, p))
+                }
+                None => a.len() == p.len() && a.iter().zip(p).all(|(a, p)| matches(a, p)),
+            },
             (Self::Map { key: ak, value: av }, Self::Map { key: pk, value: pv }) => {
                 matches(ak, pk) && matches(av, pv)
             }
@@ -423,9 +439,20 @@ impl StaticType {
             Self::MinHeap(t) => Self::MinHeap(map(t)),
             Self::MaxHeap(t) => Self::MaxHeap(map(t)),
             Self::Deque(t) => Self::Deque(map(t)),
-            Self::Tuple(elements) => {
-                Self::Tuple(elements.iter().map(|e| e.replace(replace)).collect())
-            }
+            Self::Tuple(elements) => Self::Tuple(
+                elements
+                    .iter()
+                    .flat_map(|element| match element.replace(replace) {
+                        // A tuple spread into a tuple is its elements there.
+                        Self::Spread(spread) => match *spread {
+                            Self::Tuple(spread) => spread,
+                            other => vec![Self::Spread(Box::new(other))],
+                        },
+                        element => vec![element],
+                    })
+                    .collect(),
+            ),
+            Self::Spread(t) => Self::Spread(map(t)),
             Self::Map { key, value } => Self::Map {
                 key: map(key),
                 value: map(value),
@@ -469,7 +496,8 @@ impl StaticType {
             | Self::Lazy(t)
             | Self::MinHeap(t)
             | Self::MaxHeap(t)
-            | Self::Deque(t) => t.contains(test),
+            | Self::Deque(t)
+            | Self::Spread(t) => t.contains(test),
             Self::Tuple(elements) => elements.iter().any(|e| e.contains(test)),
             Self::Map { key, value } => key.contains(test) || value.contains(test),
             Self::Any
@@ -504,6 +532,23 @@ impl StaticType {
         names.into_inner()
     }
 
+    /// The type parameters in this type as a signature declares them, in
+    /// the order of [`Self::type_parameters`], one spread into a tuple as
+    /// `..R`: `["A", "..R"]` for `fn((A, ..R)) -> A`.
+    pub fn type_parameter_declarations(&self) -> Vec<String> {
+        self.type_parameters()
+            .into_iter()
+            .map(|name| {
+                let spread = Self::Spread(Box::new(Self::Generic(name.clone())));
+                if self.contains(&|part| *part == spread) {
+                    format!("..{name}")
+                } else {
+                    name.into()
+                }
+            })
+            .collect()
+    }
+
     /// The type parameters a built-in's signature declares, as the types
     /// that stand for them: a signature declares them in the order they're
     /// first used in, which is the order of [`Self::type_parameters`].
@@ -523,6 +568,25 @@ impl StaticType {
     #[must_use]
     pub fn unit() -> Self {
         Self::Tuple(vec![])
+    }
+
+    /// The elements of a tuple before the one tuple spread into it, what's
+    /// spread, and the elements after it: `(A, ..R, Z)` is `[A]`, `R` and
+    /// `[Z]`. `None` if nothing is spread into it, or more than one tuple
+    /// is, as in `(..A, ..B)`, which only a signature's return type has.
+    #[must_use]
+    pub fn split_spread(elements: &[Self]) -> Option<(&[Self], &Self, &[Self])> {
+        let mut spreads = elements
+            .iter()
+            .enumerate()
+            .filter(|(_, element)| matches!(element, Self::Spread(_)));
+        let (index, Self::Spread(spread)) = spreads.next()? else {
+            unreachable!("only spreads are left");
+        };
+        if spreads.next().is_some() {
+            return None;
+        }
+        Some((&elements[..index], spread, &elements[index + 1..]))
     }
 
     /// Whether this is the type of a set: a map whose values are `()`,
@@ -610,6 +674,14 @@ impl StaticType {
             | (Self::MinHeap(s), Self::MinHeap(t))
             | (Self::MaxHeap(s), Self::MaxHeap(t))
             | (Self::Deque(s), Self::Deque(t)) => Self::held_overlap(s, t),
+            // A tuple with elements spread into it could be of any length
+            // but that of the elements around them.
+            (Self::Tuple(s_elems), Self::Tuple(t_elems))
+                if Self::split_spread(s_elems).is_some()
+                    || Self::split_spread(t_elems).is_some() =>
+            {
+                true
+            }
             (Self::Tuple(s_elems), Self::Tuple(t_elems)) => {
                 s_elems.len() == t_elems.len()
                     && s_elems.iter().zip(t_elems).all(|(s, t)| s.overlaps(t))
@@ -714,6 +786,7 @@ impl StaticType {
             // A lazy sequence is unpacked once it's a list.
             | Self::Lazy(_)
             | Self::Struct { .. } // for now, we won't have positional unpacking
+            | Self::Spread(_)
             | Self::Never
             | Self::Unknown => None,
         }
@@ -748,7 +821,9 @@ impl fmt::Display for StaticType {
             Self::List(elem) => write!(f, "[{elem}]"),
             Self::String => write!(f, "String"),
             Self::Tuple(tup) if tup.is_empty() => write!(f, "()"),
-            Self::Tuple(tup) if tup.len() == 1 => write!(f, "({},)", tup[0]),
+            Self::Tuple(tup) if tup.len() == 1 && !matches!(tup[0], Self::Spread(_)) => {
+                write!(f, "({},)", tup[0])
+            }
             Self::Tuple(tup) => write!(f, "({})", tup.iter().join(", ")),
             Self::Map { key, value } if matches!(value.as_ref(), Self::Tuple(t) if t.is_empty()) => {
                 write!(f, "%{{{key}}}")
@@ -760,6 +835,7 @@ impl fmt::Display for StaticType {
             Self::MinHeap(elem) => write!(f, "MinHeap<{elem}>"),
             Self::MaxHeap(elem) => write!(f, "MaxHeap<{elem}>"),
             Self::Deque(elem) => write!(f, "Deque<{elem}>"),
+            Self::Spread(spread) => write!(f, "..{spread}"),
         }
     }
 }

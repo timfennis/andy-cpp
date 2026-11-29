@@ -1902,7 +1902,7 @@ impl Analyser {
             [only]
                 if (!self.operand_could_be_a_tuple(kind, arguments)
                     || self.takes_whole_tuples(only, type_arguments, arguments))
-                    && self.iterables_known(only, arguments)
+                    && self.shapes_known(only, arguments)
                     && !(literals
                         && self.fits_once_any(
                             &reachable,
@@ -1958,7 +1958,7 @@ impl Analyser {
             })
             .find(|group| !group.is_empty())?;
         let narrowest = self.most_specific(&nearest)?;
-        if !self.iterables_known(narrowest, arguments) {
+        if !self.shapes_known(narrowest, arguments) {
             return None;
         }
         // What isn't known yet of the overload itself, such as the parameter
@@ -1995,11 +1995,14 @@ impl Analyser {
         free.then_some(narrowest)
     }
 
-    /// Whether `symbol`'s `Iterable` parameters are given arguments whose
-    /// kind of sequence is known. An `Iterable<T>` parameter takes any kind
-    /// of sequence, so it can't tell what an argument nothing is known about
-    /// is, and the call waits for it as `for x in xs` does.
-    fn iterables_known(&self, symbol: SymbolId, arguments: &[StaticType]) -> bool {
+    /// Whether `symbol`'s parameters that take arguments of many shapes are
+    /// given arguments whose shape is known. An `Iterable<T>` parameter
+    /// takes any kind of sequence, so it can't tell what an argument nothing
+    /// is known about is, and the call waits for it as `for x in xs` does.
+    /// A tuple with another spread into it, as `(..A)` in `len`'s
+    /// signature, takes tuples of any length, so the call waits for its
+    /// argument to be a tuple, as it would if each length had an overload.
+    fn shapes_known(&self, symbol: SymbolId, arguments: &[StaticType]) -> bool {
         self.overloads()
             .parameters_of(symbol)
             .is_some_and(|parameters| {
@@ -2008,9 +2011,40 @@ impl Analyser {
                     .zip(arguments)
                     .all(|(parameter, argument)| match parameter {
                         StaticType::Iterable(_) => !self.vars.waits_to_iterate(argument),
-                        _ => true,
+                        _ => self.lengths_known(parameter, argument),
                     })
             })
+    }
+
+    /// Whether `argument` is, at each tuple of `parameter` with another
+    /// spread into it, a tuple: see [`Self::shapes_known`].
+    fn lengths_known(&self, parameter: &StaticType, argument: &StaticType) -> bool {
+        if !parameter.contains(&|part| matches!(part, StaticType::Spread(_))) {
+            return true;
+        }
+        match (parameter, self.vars.resolve(argument)) {
+            (_, StaticType::Var(_)) => false,
+            (StaticType::Tuple(parameters), StaticType::Tuple(arguments)) => {
+                match StaticType::split_spread(parameters) {
+                    Some((prefix, _, suffix)) => {
+                        arguments.len() >= prefix.len() + suffix.len()
+                            && prefix
+                                .iter()
+                                .zip(&arguments)
+                                .chain(suffix.iter().rev().zip(arguments.iter().rev()))
+                                .all(|(parameter, argument)| {
+                                    self.lengths_known(parameter, argument)
+                                })
+                    }
+                    None => parameters
+                        .iter()
+                        .zip(&arguments)
+                        .all(|(parameter, argument)| self.lengths_known(parameter, argument)),
+                }
+            }
+            // Spread deeper in, as in `[(A, ..R)]`: everything has to be known.
+            (_, argument) => !self.vars.has_unknowns(&argument),
+        }
     }
 
     /// `arguments` with each literal among them whose values share no type

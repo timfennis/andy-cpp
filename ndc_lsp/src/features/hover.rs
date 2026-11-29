@@ -186,7 +186,7 @@ fn with_type_arguments(state: &DocumentState, typ: &StaticType, offset: usize) -
 /// with its type parameters after the name, in the order type arguments
 /// bind them: `fold<T, A>(Iterable<T>, A, fn(A, T) -> A) -> A`.
 fn format_signature(name: &str, typ: &StaticType) -> String {
-    let type_parameters = typ.type_parameters();
+    let type_parameters = typ.type_parameter_declarations();
     let name = if type_parameters.is_empty() {
         name.to_string()
     } else {

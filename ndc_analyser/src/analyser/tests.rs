@@ -2201,3 +2201,82 @@ fn a_named_function_declared_as_a_statement_is_accepted() {
         assert_eq!(errors(source, vec![]), Vec::<String>::new(), "{source}");
     }
 }
+
+/// Tuple concatenation and the ends of a tuple, with list overloads beside
+/// them, as the stdlib has them.
+fn spread_natives() -> Vec<(String, StaticType)> {
+    let mut globals = natives(&[
+        ("++", "<T>([T], [T]) -> [T]"),
+        ("++", "<..A, ..B>((..A), (..B)) -> (..A, ..B)"),
+        ("first", "<T>([T]) -> T"),
+        ("first", "<A, ..R>((A, ..R)) -> A"),
+        ("last", "<..R, A>((..R, A)) -> A"),
+        ("push", "<T>([T], T)"),
+    ]);
+    globals.extend(index_natives());
+    globals
+}
+
+#[test]
+fn a_signature_with_a_spread_takes_a_tuple_of_any_length() {
+    let tuple = |elements: Vec<StaticType>| StaticType::Tuple(elements);
+    assert_eq!(
+        analyse_last_type_with_globals("(1, \"a\") ++ (2.5, ())", spread_natives()),
+        tuple(vec![
+            StaticType::Int,
+            StaticType::String,
+            StaticType::Float,
+            StaticType::unit()
+        ])
+    );
+    assert_eq!(
+        analyse_last_type_with_globals("() ++ ()", spread_natives()),
+        StaticType::unit()
+    );
+    assert_eq!(
+        analyse_last_type_with_globals(
+            "let t = (1, \"a\", 2.5, true); (first(t), last(t))",
+            spread_natives()
+        ),
+        tuple(vec![StaticType::Int, StaticType::Bool])
+    );
+    // `first` takes no empty tuple, and `last` no list.
+    assert_analysis_error("first(())", spread_natives(), "first");
+    assert_analysis_error("last([1])", spread_natives(), "last");
+}
+
+#[test]
+fn a_type_argument_for_a_spread_is_a_tuple_type() {
+    let globals = || natives(&[("len", "<..A>((..A)) -> Int")]);
+    assert_eq!(
+        analyse_last_type_with_globals("len::<(Int, String)>((1, \"a\"))", globals()),
+        StaticType::Int
+    );
+    assert_analysis_error("len::<(Int, String)>((1, 2))", globals(), "len");
+    assert_analysis_error("len::<Int>((1,))", globals(), "len");
+}
+
+#[test]
+fn a_call_with_a_spread_waits_for_its_argument_to_be_a_tuple() {
+    // `xs[0]` could be a tuple of any length until `push` says it's a
+    // `(String,)`, as it could be one of each length were there an overload
+    // per length.
+    assert_eq!(
+        analyse_last_type_with_globals(
+            "let xs = []; let t = xs[0] ++ (1,); xs.push((\"a\",)); t",
+            spread_natives()
+        ),
+        StaticType::Tuple(vec![StaticType::String, StaticType::Int])
+    );
+    // A function's parameter gets its tuple at each call.
+    assert_eq!(
+        analyse_last_type_with_globals(
+            "fn ends(t) => (first(t), last(t)); (ends((1, \"a\")), ends((true,)))",
+            spread_natives()
+        ),
+        StaticType::Tuple(vec![
+            StaticType::Tuple(vec![StaticType::Int, StaticType::String]),
+            StaticType::Tuple(vec![StaticType::Bool, StaticType::Bool]),
+        ])
+    );
+}
