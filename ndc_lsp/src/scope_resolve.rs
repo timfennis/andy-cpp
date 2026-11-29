@@ -269,7 +269,11 @@ mod tests {
         let mut disagreements = Vec::new();
         for path in paths {
             let source = std::fs::read_to_string(&path).expect("a readable program");
-            let (_, analysed) = crate::document::analyse(ndc_stdlib::register, &source);
+            let (_, analysed) = crate::document::analyse(
+                ndc_stdlib::register,
+                &crate::document::untitled(),
+                &source,
+            );
             let Some(crate::document::Analysed { ast, resolved, .. }) = analysed else {
                 continue;
             };

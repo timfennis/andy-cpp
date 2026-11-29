@@ -79,12 +79,6 @@ impl LineIndex {
     }
 }
 
-/// Convert a [`Span`] to an LSP [`Range`]. Builds a transient [`LineIndex`];
-/// prefer a cached `LineIndex` when converting repeatedly.
-pub fn span_to_range(text: &str, span: Span) -> Range {
-    LineIndex::new(text).range(text, span)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

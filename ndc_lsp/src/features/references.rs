@@ -386,13 +386,16 @@ fn check_renamed(
     Ok(())
 }
 
-/// Analyses `text`, turning a panic of the analyser into a refusal.
+/// Analyses `text`, turning a panic of the analyser into a refusal. Its
+/// diagnostics are only compared, never shown, so they name no document.
 fn analyse(
     configure: Configure,
     text: &str,
 ) -> Result<(Vec<Diagnostic>, Option<Analysed>), String> {
-    panic::catch_unwind(AssertUnwindSafe(|| document::analyse(configure, text)))
-        .map_err(|_panic| "the analyser failed on the renamed program".to_string())
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        document::analyse(configure, &document::untitled(), text)
+    }))
+    .map_err(|_panic| "the analyser failed on the renamed program".to_string())
 }
 
 /// Whether every error in `after` is one of `before`'s, by message.
