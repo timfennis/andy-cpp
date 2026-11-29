@@ -413,19 +413,20 @@ impl TypeVars {
     ) -> Option<Unshared> {
         seen.push(var);
         // The values of each literal, in the order the literals come in.
-        let mut literals: Vec<(TypeVar, Vec<StaticType>)> = Vec::new();
+        let mut literals: Vec<(TypeVar, Vec<StaticType>, Vec<Span>)> = Vec::new();
         let mut index = HashMap::<TypeVar, usize>::default();
         for bound in self.bounds[var.0 as usize].iter() {
             // A number literal is a number.
-            if let Bound::Holds(held, literal, _) = bound {
+            if let Bound::Holds(held, literal, span) = bound {
                 let at = *index.entry(*literal).or_insert_with(|| {
-                    literals.push((*literal, Vec::new()));
+                    literals.push((*literal, Vec::new(), Vec::new()));
                     literals.len() - 1
                 });
                 literals[at].1.push(held.clone());
+                literals[at].2.push(*span);
             }
         }
-        for (literal, held) in literals {
+        for (literal, held, spans) in literals {
             // A literal holding a value of type `Any` holds `Any`s, which
             // every value is.
             if self.plainly_shared(&held)
@@ -445,18 +446,17 @@ impl TypeVars {
                 }
             }
             let found = self.probe(|vars| {
-                held[1..].iter().find_map(|other| {
-                    (!vars.try_unify(&held[0], other))
-                        .then(|| (vars.shown(&held[0]), vars.shown(other)))
+                (1..held.len()).find_map(|at| {
+                    (!vars.try_unify(&held[0], &held[at]))
+                        .then(|| (vars.shown(&held[0]), vars.shown(&held[at]), at))
                 })
             });
-            if let Some((first, second)) = found {
-                let span = self.literal_spans[&literal];
+            if let Some((first, second, at)) = found {
                 return Some(Unshared {
                     literal,
-                    first,
-                    second,
-                    span,
+                    first: (first, spans[0]),
+                    second: (second, spans[at]),
+                    span: self.literal_spans[&literal],
                 });
             }
         }

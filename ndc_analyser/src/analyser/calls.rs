@@ -196,7 +196,10 @@ impl Analyser {
                     }
                 }
                 other => {
-                    self.emit(AnalysisError::not_callable(&self.vars.shown(&other), span));
+                    self.emit(AnalysisError::not_callable(
+                        &self.vars.shown(&other),
+                        function.span,
+                    ));
                     StaticType::Error
                 }
             };

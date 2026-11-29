@@ -84,7 +84,7 @@ print(points.map(manhattan));  // [3,7]
 The elements of a list, the keys and values of a map, the branches of an `if`, and the values a function returns all share one type. Numbers mix: `[1, 2.5]` is a list of Floats. Values that share no type are an error:
 
 ```ndc,fails
-let mixed = [1, "a"];  // error: values of different types: Int and String share no type
+let mixed = [1, "a"];  // error: values of different types: Int and String
 ```
 
 To mix them, say that they are `Any`s:

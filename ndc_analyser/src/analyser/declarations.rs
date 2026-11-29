@@ -199,7 +199,9 @@ impl Analyser {
         // settle what the body left waiting: in `fn f() -> fn(String) ->
         // [String] { split }`, it picks `split(String)`.
         self.add_return(&mut returns, body, implicit_return);
-        let inferred_return = returns.joined.unwrap_or(StaticType::Never);
+        let inferred_return = returns
+            .joined
+            .map_or(StaticType::Never, |(joined, _)| joined);
 
         if let Some(returns) = &recursive_return
             && !self.vars.try_unify(returns, &inferred_return)

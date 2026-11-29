@@ -174,7 +174,7 @@ fn a_function_returns_the_join_of_its_body_and_every_return() {
     let error = result.errors.iter().exactly_one().expect("one error");
     assert_eq!(
         error.to_string(),
-        "values of different types: (String, Int, Int) and (Int, String, Int) share no type"
+        "values of different types: (String, Int, Int) and (Int, String, Int)"
     );
 }
 
@@ -1502,6 +1502,32 @@ fn an_error_in_a_generic_body_is_the_outermost_calls() {
             ("inc(x)", "`twice` calls `inc` here"),
             ("x + 1", "`inc` needs this"),
         ]
+    );
+}
+
+// Each of two values that share no type is labelled with its type: here
+// the returns of a generic function, found while checking a call of it.
+#[test]
+fn values_that_share_no_type_are_each_labelled() {
+    let source = "fn f(x) { if true { return x; } let best = 1.5; return best; } f(\"a\");";
+    let (_, result) = analyse_with_globals(source, vec![]);
+    let [error] = &result.errors[..] else {
+        panic!("one error expected: {:?}", result.errors);
+    };
+    let text = |span: Span| &source[span.range()];
+    assert_eq!(
+        error.to_string(),
+        "values of different types: String and Float"
+    );
+    assert_eq!(text(error.span()), "f(\"a\")");
+    assert_eq!(error.label(), Some("in this call of `f`"));
+    assert_eq!(
+        error
+            .notes()
+            .iter()
+            .map(|(span, note)| (text(*span), note.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("best", "this is a Float"), ("x", "this is a String")]
     );
 }
 
