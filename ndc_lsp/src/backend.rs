@@ -62,7 +62,7 @@ pub fn serve(configure: Configure) -> Result<(), Error> {
         ..Default::default()
     };
     connection.initialize_finish(id, serde_json::to_value(initialize_result)?)?;
-    let refresh = client.refresh;
+    let (refresh, related_information) = (client.refresh, client.related_information);
 
     let documents = Documents::default();
     let (jobs, queue) = mpsc::channel();
@@ -72,7 +72,16 @@ pub fn serve(configure: Configure) -> Result<(), Error> {
         thread::Builder::new()
             .name("analysis".to_string())
             .spawn(move || {
-                analyse_jobs(&queue, &documents, &sender, configure, refresh);
+                analyse_jobs(
+                    &queue,
+                    &documents,
+                    &sender,
+                    configure,
+                    Publish {
+                        refresh,
+                        related_information,
+                    },
+                );
             })?
     };
 
@@ -111,6 +120,18 @@ struct Client {
     versioned_edits: bool,
     /// What it can be told to ask for again.
     refresh: Refresh,
+    /// Whether it takes the other places a diagnostic names, each with what
+    /// it says there (`relatedInformation`).
+    related_information: bool,
+}
+
+/// What the analysis thread sends the client besides the diagnostics
+/// themselves, as far as the client takes it.
+#[derive(Debug, Clone, Copy)]
+struct Publish {
+    refresh: Refresh,
+    /// Whether diagnostics keep their related information.
+    related_information: bool,
 }
 
 /// What the client can be told to ask for again once the current text is
@@ -136,6 +157,12 @@ impl Client {
                 .as_ref()
                 .and_then(|workspace| workspace.workspace_edit.as_ref())
                 .and_then(|edit| edit.document_changes)
+                .unwrap_or(false),
+            related_information: capabilities
+                .text_document
+                .as_ref()
+                .and_then(|text_document| text_document.publish_diagnostics.as_ref())
+                .and_then(|publish| publish.related_information)
                 .unwrap_or(false),
             refresh: Refresh {
                 inlay_hints: capabilities
@@ -262,13 +289,13 @@ fn analyse_jobs(
     documents: &Documents,
     sender: &crossbeam_channel::Sender<Message>,
     configure: Configure,
-    refresh: Refresh,
+    publish: Publish,
 ) {
     let mut worker = Worker {
         documents,
         sender,
         configure,
-        refresh,
+        publish,
         refreshes: 0,
     };
     while let Ok(first) = queue.recv() {
@@ -293,7 +320,7 @@ struct Worker<'a> {
     documents: &'a Documents,
     sender: &'a crossbeam_channel::Sender<Message>,
     configure: Configure,
-    refresh: Refresh,
+    publish: Publish,
     /// The number of refreshes sent, which numbers each one.
     refreshes: u64,
 }
@@ -333,7 +360,7 @@ impl Worker<'_> {
     fn analyse(&mut self, job: Job, publish: bool) {
         // A bug in the analyser mustn't end this thread, or diagnostics would
         // stop for the rest of the session: skip the text instead.
-        let Ok((diagnostics, analysed)) = panic::catch_unwind(AssertUnwindSafe(|| {
+        let Ok((mut diagnostics, analysed)) = panic::catch_unwind(AssertUnwindSafe(|| {
             document::analyse(self.configure, &job.uri, &job.text)
         })) else {
             notify::<LogMessage>(
@@ -365,9 +392,10 @@ impl Worker<'_> {
         }
         if publish && current {
             if open.state.analysis_matches_source {
+                let refresh = self.publish.refresh;
                 let refreshes = [
-                    (self.refresh.inlay_hints, InlayHintRefreshRequest::METHOD),
-                    (self.refresh.semantic_tokens, SemanticTokensRefresh::METHOD),
+                    (refresh.inlay_hints, InlayHintRefreshRequest::METHOD),
+                    (refresh.semantic_tokens, SemanticTokensRefresh::METHOD),
                 ];
                 for (_, method) in refreshes.into_iter().filter(|(wanted, _)| *wanted) {
                     self.refreshes += 1;
@@ -375,6 +403,11 @@ impl Worker<'_> {
                     let request = Request::new(id, method.to_string(), ());
                     // The send fails only once the client has gone.
                     let _ = self.sender.send(request.into());
+                }
+            }
+            if !self.publish.related_information {
+                for diagnostic in &mut diagnostics {
+                    diagnostic.related_information = None;
                 }
             }
             publish_diagnostics(self.sender, job.uri, diagnostics, Some(job.version));
@@ -878,6 +911,18 @@ mod tests {
         refresh: Refresh,
         configure: Configure,
     ) -> (OpenDocument, Vec<Message>) {
+        let publish = Publish {
+            refresh,
+            related_information: true,
+        };
+        analyse_publishing(texts, publish, configure)
+    }
+
+    fn analyse_publishing(
+        texts: &[&str],
+        publish: Publish,
+        configure: Configure,
+    ) -> (OpenDocument, Vec<Message>) {
         let uri = Uri::from_str("file:///t.ndc").expect("a valid uri");
         let documents = Documents::default();
         let (jobs, queue) = mpsc::channel();
@@ -900,7 +945,7 @@ mod tests {
         }
         drop(jobs);
         let (sender, messages) = crossbeam_channel::unbounded();
-        analyse_jobs(&queue, &documents, &sender, configure, refresh);
+        analyse_jobs(&queue, &documents, &sender, configure, publish);
         let open = documents.write().remove(&uri).expect("the document");
         (open, messages.try_iter().collect())
     }
@@ -914,6 +959,33 @@ mod tests {
         assert!(open.state.variable_types.contains_key("words"));
         // …and only the current text's diagnostics are published.
         assert_eq!(messages.len(), 1);
+    }
+
+    /// Whether each diagnostic published for `text` has related information,
+    /// for a client that does or doesn't take it.
+    fn related_information_published(text: &str, client_takes_it: bool) -> Vec<bool> {
+        let publish = Publish {
+            refresh: Refresh::default(),
+            related_information: client_takes_it,
+        };
+        let (_, messages) = analyse_publishing(&[text], publish, ndc_stdlib::register);
+        let [Message::Notification(notification)] = &messages[..] else {
+            panic!("one notification expected: {messages:?}");
+        };
+        let params: PublishDiagnosticsParams =
+            serde_json::from_value(notification.params.clone()).expect("diagnostics");
+        params
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.related_information.is_some())
+            .collect()
+    }
+
+    #[test]
+    fn related_information_is_sent_only_to_a_client_that_takes_it() {
+        let text = "fn f(x) => x + 1;\nf(\"a\");";
+        assert_eq!(related_information_published(text, true), [true]);
+        assert_eq!(related_information_published(text, false), [false]);
     }
 
     #[test]

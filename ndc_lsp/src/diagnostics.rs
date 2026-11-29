@@ -14,12 +14,11 @@ struct Diagnostics<'a> {
 }
 
 impl Diagnostics<'_> {
-    /// An LSP diagnostic has no separate note channel the way a terminal
-    /// report does, so help text is folded into the message instead of being
-    /// dropped.
+    /// An LSP diagnostic has no field for help the way a terminal report
+    /// has, so help goes in the message, on a line of its own after it.
     fn make(&self, span: Span, message: String, help: Option<&str>) -> Diagnostic {
         let message = match help {
-            Some(help) => format!("{message}. {help}"),
+            Some(help) => format!("{message}\n{help}"),
             None => message,
         };
         Diagnostic {
@@ -156,7 +155,7 @@ mod tests {
             LineIndex::new(source).range(source, error.span())
         );
         assert_eq!(diagnostic.range.start.line, 1);
-        assert_eq!(diagnostic.message, format!("{error}. {help}"));
+        assert_eq!(diagnostic.message, format!("{error}\n{help}"));
         assert_eq!(diagnostic.related_information, None);
     }
 
