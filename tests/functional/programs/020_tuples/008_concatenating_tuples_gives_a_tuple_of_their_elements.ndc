@@ -1,0 +1,7 @@
+// `++` puts two tuples together, each element keeping its type, and
+// doesn't apply to each pair of elements as other operators do.
+// expect-output: (1,"a",2.5,true) 4 a! ("a","b","c","d") (0,"x",9)
+let t = (1, "a") ++ (2.5, true);
+let s: String = t[1];
+fn wrap(inner) => (0,) ++ inner ++ (9,);
+print(t, len(t), s ++ "!", ("a", "b") ++ ("c", "d"), wrap(("x",)));

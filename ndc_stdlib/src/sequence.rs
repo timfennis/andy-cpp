@@ -1249,6 +1249,12 @@ pub mod extra {
                 move || NativeFunc::Simple(Box::new(move |args| tuple_end(args, name == "first"))),
             ));
         }
+        env.declare_global_fn(NativeSpec::with_signature(
+            "++",
+            "Concatenates two tuples into a new tuple.",
+            "<..A, ..B>((..A), (..B)) -> (..A, ..B)",
+            move || NativeFunc::Simple(Box::new(concatenate)),
+        ));
         // Each length of the sequences zipped, up to twelve, gets its own
         // overload, as Rust's standard library does for tuples.
         const LONGEST: usize = 12;
@@ -1277,6 +1283,17 @@ pub mod extra {
     }
 
     const ZIP_DOCUMENTATION: &str = "Zips two or more sequences together into a list of tuples. The result length is the minimum length of the inputs.";
+
+    /// The tuple of the elements of the two tuples in `args`, in order.
+    fn concatenate(args: &[Value]) -> Result<Value, VmError> {
+        let [Value::Object(left), Value::Object(right)] = args else {
+            return Err(VmError::native("expected two tuples".to_string()));
+        };
+        let (Object::Tuple(left), Object::Tuple(right)) = (left.as_ref(), right.as_ref()) else {
+            return Err(VmError::native("expected two tuples".to_string()));
+        };
+        Ok(Value::tuple(left.iter().chain(right).cloned().collect()))
+    }
 
     /// The first or last element of the tuple in `args`.
     fn tuple_end(args: &[Value], first: bool) -> Result<Value, VmError> {

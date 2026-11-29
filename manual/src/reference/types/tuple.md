@@ -38,8 +38,15 @@ print((1,).len());  // 1
 
 ## Operators
 
-Like lists, tuples support `in`, `not in`, `==`, `!=`, `<>` and the comparisons `<`, `<=`, `>` and `>=`. Other
-operators work on each element, as described below.
+Like lists, tuples support `++`, `in`, `not in`, `==`, `!=`, `<>` and the comparisons `<`, `<=`, `>` and `>=`.
+`++` puts two tuples together into a new one:
+
+```ndc
+let point = (1, "a");
+print(point ++ (true,));  // (1,"a",true)
+```
+
+Other operators work on each element, as described below.
 
 ## Vectorization
 
@@ -50,7 +57,6 @@ of the same length, or one side may be a scalar that broadcasts:
 print((1, 2) + (3, 4));           // (4,6)
 print(-(1, 2, 3));                // (-1,-2,-3)
 print((1, 2) + 5);                // (6,7)
-print(("a", "b") ++ ("c", "d"));  // ("ac","bd")
 ```
 
 This only works for operators, not for function calls: `f((1, 2, 3))` passes

@@ -1,16 +1,16 @@
 // Per-position vec dispatch: positions can resolve to different scalar
-// overloads. Element 0 dispatches `++(List, List)`; element 1 dispatches
-// `++(String, String)`. The result tuple has different element types per
-// position.
+// overloads. Element 0 dispatches `|(%{K: V}, %{K: V})`; element 1
+// dispatches `|(Int, Int)`. The result tuple has different element types
+// per position.
 assert_eq(
-    ([1, 2, 3], "foo") ++ ([4, 5, 6], "bar"),
-    ([1, 2, 3, 4, 5, 6], "foobar")
+    (%{1, 2}, 4) | (%{3}, 1),
+    (%{1, 2, 3}, 5)
 );
 
 // Same shape, longer axis with three distinct overloads per position.
 assert_eq(
-    ([1], "a", [10]) ++ ([2], "b", [20]),
-    ([1, 2], "ab", [10, 20])
+    (%{1}, 2, false) | (%{2}, 1, true),
+    (%{1, 2}, 3, true)
 );
 
 // Mixed numerics: position 0 stays Int; position 1 needs Number coercion
