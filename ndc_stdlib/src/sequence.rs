@@ -44,6 +44,70 @@ pub(crate) fn try_sort_by<E>(
     Ok(())
 }
 
+/// The elements of `seq` from its last to its first, for `last`: a list,
+/// tuple, deque or range is read from its end, another sequence is read to
+/// its end first. A range without an end has no last element.
+fn backwards(seq: &Value, name: &str) -> anyhow::Result<Box<dyn Iterator<Item = Value>>> {
+    if let Value::Object(object) = seq {
+        match object.as_ref() {
+            Object::List(_) | Object::Tuple(_) | Object::Deque(_) => {
+                let object = std::rc::Rc::clone(object);
+                let len = match object.as_ref() {
+                    Object::List(list) => list.borrow().len(),
+                    Object::Tuple(tuple) => tuple.len(),
+                    Object::Deque(deque) => deque.borrow().len(),
+                    _ => unreachable!("matched a list, tuple or deque"),
+                };
+                // The predicate may shorten the list, so an index past its
+                // end is skipped.
+                return Ok(Box::new((0..len).rev().filter_map(
+                    move |index| match object.as_ref() {
+                        Object::List(list) => list.borrow().get(index).cloned(),
+                        Object::Tuple(tuple) => tuple.get(index).cloned(),
+                        Object::Deque(deque) => deque.borrow().get(index).cloned(),
+                        _ => unreachable!("matched a list, tuple or deque"),
+                    },
+                )));
+            }
+            Object::Range(range) => {
+                return Ok(match range.bounds() {
+                    Some((first, last)) => Box::new((first..=last).rev().map(Value::Int)),
+                    None => Box::new(std::iter::empty()),
+                });
+            }
+            Object::RangeFrom(_) => {
+                return Err(anyhow!(
+                    "{name} of a range without an end: it has no last element"
+                ));
+            }
+            _ => {}
+        }
+    }
+    let elements = seq
+        .iter()
+        .ok_or_else(|| anyhow!("{name} requires a sequence"))?
+        .collect_vec();
+    Ok(Box::new(elements.into_iter().rev()))
+}
+
+/// The first element of `elements` that `predicate` gives `true` for.
+fn first_match(
+    elements: impl Iterator<Item = Value>,
+    predicate: &mut VmCallable<'_>,
+) -> anyhow::Result<Option<Value>> {
+    for element in elements {
+        match predicate
+            .call(std::slice::from_ref(&element))
+            .map_err(|e| anyhow!(e))?
+        {
+            Value::Bool(true) => return Ok(Some(element)),
+            Value::Bool(false) => {}
+            _ => return Err(anyhow!("return value of predicate must be a boolean")),
+        }
+    }
+    Ok(None)
+}
+
 /// The element of `iter` that compares `better` (`Greater` for the largest)
 /// than the others, the first of equal ones.
 pub(crate) fn vm_try_extreme(
@@ -72,7 +136,7 @@ fn extreme_name(better: Ordering) -> &'static str {
 
 #[export_module]
 mod inner {
-    use super::{extreme_name, try_sort_by, vm_try_extreme};
+    use super::{backwards, extreme_name, first_match, try_sort_by, vm_try_extreme};
     use itertools::Itertools;
     use ndc_vm::VmCallable;
     use std::cmp::Ordering;
@@ -308,7 +372,7 @@ mod inner {
                     }
                 },
                 Err(e) => {
-                    err = Some(e.message);
+                    err = Some(e.message.into());
                     Ordering::Equal
                 }
             }
@@ -366,32 +430,21 @@ mod inner {
     #[function(signature = "<T>(MinHeap<T>) -> Int")]
     #[function(signature = "<T>(MaxHeap<T>) -> Int")]
     pub fn len(seq: Value) -> anyhow::Result<i64> {
-        let Value::Object(obj) = &seq else {
-            return Err(anyhow!(
-                "cannot determine the length of {}",
-                seq.static_type()
-            ));
-        };
-        let length = match obj.as_ref() {
-            Object::List(l) => l.borrow().len(),
-            Object::Deque(d) => d.borrow().len(),
-            Object::String(s) => s.char_count(),
-            Object::Map { entries, .. } => entries.borrow().len(),
-            Object::MinHeap(h) => h.borrow().len(),
-            Object::MaxHeap(h) => h.borrow().len(),
-            Object::Range(range) => {
-                return i64::try_from(range.len())
-                    .ok()
-                    .ok_or_else(|| anyhow!("{range} has more elements than an Int can count"));
-            }
-            _ => {
-                return Err(anyhow!(
-                    "cannot determine the length of {}",
-                    seq.static_type()
-                ));
-            }
-        };
-        Ok(length as i64)
+        i64::try_from(size(&seq)?)
+            .map_err(|_too_many| anyhow!("{seq} has more elements than an Int can count"))
+    }
+
+    /// Returns whether a collection whose size is known has no elements: `[].is_empty` and
+    /// `"".is_empty` are `true`, `%{1}.is_empty` is `false`. It takes what `len` takes.
+    #[function(signature = "<T>([T]) -> Bool")]
+    #[function(signature = "(Range) -> Bool")]
+    #[function(signature = "(String) -> Bool")]
+    #[function(signature = "<K, V>(%{K: V}) -> Bool")]
+    #[function(signature = "<T>(Deque<T>) -> Bool")]
+    #[function(signature = "<T>(MinHeap<T>) -> Bool")]
+    #[function(signature = "<T>(MaxHeap<T>) -> Bool")]
+    pub fn is_empty(seq: Value) -> anyhow::Result<bool> {
+        Ok(size(&seq)? == 0)
     }
 
     /// Reduces/folds the given sequence using the given combining function and a custom initial value.
@@ -494,23 +547,88 @@ mod inner {
         Ok(Value::Int(out))
     }
 
-    /// Returns the value of the first element for which the `predicate` is true for the given input sequence.
+    /// Returns the first element of the sequence, or results in an error if it's empty.
+    #[function(signature = "<T>(Iterable<T>) -> T")]
+    pub fn first(seq: Value) -> anyhow::Result<Value> {
+        seq.iter()
+            .ok_or_else(|| anyhow!("first requires a sequence"))?
+            .next()
+            .ok_or_else(|| anyhow!("collection is empty"))
+    }
+
+    /// Returns the first element of the sequence, or `None` if it's empty.
+    #[function(name = "first?", signature = "<T>(Iterable<T>) -> Option<T>")]
+    pub fn maybe_first(seq: Value) -> anyhow::Result<Value> {
+        Ok(Value::option(
+            seq.iter()
+                .ok_or_else(|| anyhow!("first? requires a sequence"))?
+                .next(),
+        ))
+    }
+
+    /// Returns the last element of the sequence, or results in an error if it's empty.
+    #[function(signature = "<T>(Iterable<T>) -> T")]
+    pub fn last(seq: Value) -> anyhow::Result<Value> {
+        backwards(&seq, "last")?
+            .next()
+            .ok_or_else(|| anyhow!("collection is empty"))
+    }
+
+    /// Returns the last element of the sequence, or `None` if it's empty.
+    #[function(name = "last?", signature = "<T>(Iterable<T>) -> Option<T>")]
+    pub fn maybe_last(seq: Value) -> anyhow::Result<Value> {
+        Ok(Value::option(backwards(&seq, "last?")?.next()))
+    }
+
+    /// Returns the first element the `predicate` is true for, or results in an error if there's none.
+    #[function(name = "first", signature = "<T>(Iterable<T>, fn(T) -> Bool) -> T")]
+    pub fn first_where(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        let elements = seq
+            .iter()
+            .ok_or_else(|| anyhow!("first requires a sequence"))?;
+        first_match(elements, predicate)?.ok_or_else(|| anyhow!("first did not find anything"))
+    }
+
+    /// Returns the first element the `predicate` is true for, or `None` if there's none.
+    #[function(
+        name = "first?",
+        signature = "<T>(Iterable<T>, fn(T) -> Bool) -> Option<T>"
+    )]
+    pub fn maybe_first_where(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        let elements = seq
+            .iter()
+            .ok_or_else(|| anyhow!("first? requires a sequence"))?;
+        Ok(Value::option(first_match(elements, predicate)?))
+    }
+
+    /// Returns the last element the `predicate` is true for, or results in an error if there's none.
+    /// It tries the elements from the last one back.
+    #[function(name = "last", signature = "<T>(Iterable<T>, fn(T) -> Bool) -> T")]
+    pub fn last_where(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        first_match(backwards(&seq, "last")?, predicate)?
+            .ok_or_else(|| anyhow!("last did not find anything"))
+    }
+
+    /// Returns the last element the `predicate` is true for, or `None` if there's none.
+    /// It tries the elements from the last one back.
+    #[function(
+        name = "last?",
+        signature = "<T>(Iterable<T>, fn(T) -> Bool) -> Option<T>"
+    )]
+    pub fn maybe_last_where(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        Ok(Value::option(first_match(
+            backwards(&seq, "last?")?,
+            predicate,
+        )?))
+    }
+
+    /// The same as `first` with a function: returns the first element the `predicate` is true for.
     #[function(signature = "<T>(Iterable<T>, fn(T) -> Bool) -> T")]
     pub fn find(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        for element in seq
+        let elements = seq
             .iter()
-            .ok_or_else(|| anyhow!("find requires a sequence"))?
-        {
-            match predicate
-                .call(std::slice::from_ref(&element))
-                .map_err(|e| anyhow!(e))?
-            {
-                Value::Bool(true) => return Ok(element),
-                Value::Bool(false) => {}
-                _ => return Err(anyhow!("return value of predicate must be a boolean")),
-            }
-        }
-        Err(anyhow!("find did not find anything"))
+            .ok_or_else(|| anyhow!("find requires a sequence"))?;
+        first_match(elements, predicate)?.ok_or_else(|| anyhow!("find did not find anything"))
     }
 
     /// Returns the first index of the element for which the `predicate` is true in the input sequence.
@@ -709,6 +827,24 @@ mod inner {
         ))
     }
 
+    /// Returns every order of all the elements of `seq`, as a list of lists:
+    /// `[1, 2, 3].permutations` gives `[[1,2,3],[1,3,2],[2,1,3],[2,3,1],[3,1,2],[3,2,1]]`.
+    #[function(name = "permutations", signature = "<T>(Iterable<T>) -> [[T]]")]
+    pub fn all_permutations(seq: Value) -> anyhow::Result<Value> {
+        let elements: Vec<Value> = seq
+            .iter()
+            .ok_or_else(|| anyhow!("permutations requires a sequence"))?
+            .collect();
+        let k = elements.len();
+        Ok(Value::list(
+            elements
+                .into_iter()
+                .permutations(k)
+                .map(Value::list)
+                .collect::<Vec<Value>>(),
+        ))
+    }
+
     /// Returns all prefixes of the string as a list of strings.
     #[function(name = "prefixes", return_type = Vec<String>)]
     pub fn prefixes_string(text: &str) -> Value {
@@ -884,16 +1020,115 @@ mod inner {
         ))
     }
 
-    /// Returns a list of `times` copies of `value`. Use `repeat(value)` for a lazy sequence of them without end.
+    /// Groups the elements of `seq` by the key `key` gives each, in a map from each key to the
+    /// elements with that key, in the order they come in `seq`:
+    /// `["apple", "bean", "avocado"].group_by(fn(s) => s[0])` gives
+    /// `%{"a": ["apple", "avocado"], "b": ["bean"]}`.
+    #[function(signature = "<T, K>(Iterable<T>, fn(T) -> K) -> %{K: [T]}")]
+    pub fn group_by(seq: Value, key: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        use ndc_vm::hash_map::HashMap;
+
+        let mut groups: HashMap<Value, Vec<Value>> = HashMap::default();
+        for element in seq
+            .iter()
+            .ok_or_else(|| anyhow!("group_by requires a sequence"))?
+        {
+            let key = key
+                .call(std::slice::from_ref(&element))
+                .map_err(|e| anyhow!(e))?;
+            groups.entry(key).or_default().push(element);
+        }
+        let entries = groups
+            .into_iter()
+            .map(|(key, group)| (key, Value::list(group)))
+            .collect();
+        Ok(Value::Object(Rc::new(Object::map(entries, None))))
+    }
+
+    /// Splits `seq` into runs of equal neighbours: `[1, 1, 2, 1, 1].chunk_by()` gives
+    /// `[[1, 1], [2], [1, 1]]`.
+    #[function(signature = "<T>(Iterable<T>) -> [[T]]")]
+    pub fn chunk_by(seq: Value) -> anyhow::Result<Value> {
+        chunk_by_with(&seq, |a, b| Ok(a == b))
+    }
+
+    /// Splits `seq` into runs, starting a new one between two neighbours `same` gives `false`
+    /// for: `[1, 2, 3, 5, 6].chunk_by(fn(a, b) => b == a + 1)` gives `[[1, 2, 3], [5, 6]]`.
+    #[function(
+        name = "chunk_by",
+        signature = "<T>(Iterable<T>, fn(T, T) -> Bool) -> [[T]]"
+    )]
+    pub fn chunk_by_predicate(seq: Value, same: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        chunk_by_with(&seq, |a, b| {
+            match same.call(&[a.clone(), b.clone()]).map_err(|e| anyhow!(e))? {
+                Value::Bool(same) => Ok(same),
+                _ => Err(anyhow!("return value of predicate must be a boolean")),
+            }
+        })
+    }
+
+    /// Returns a list of `times` copies of `value`, which share no list, map or other container:
+    /// in `let grid = 0.repeat(3).repeat(2)`, `grid[0][0] = 1` changes only the first row. Use
+    /// `repeat(value)` for a lazy sequence of them without end.
     #[function(name = "repeat", signature = "<T>(T, Int) -> [T]")]
     pub fn repeat_times(value: Value, times: usize) -> anyhow::Result<Value> {
         let mut values = Vec::new();
         values
             .try_reserve_exact(times)
             .map_err(|_too_many| anyhow!("can't make a list of {times} elements"))?;
-        values.resize(times, value);
+        // A number or a Bool is its own copy, and a list of them is quicker to fill.
+        match value {
+            Value::Object(_) => {
+                values.extend(std::iter::repeat_with(|| value.deep_copy()).take(times));
+            }
+            scalar => values.resize(times, scalar),
+        }
         Ok(Value::list(values))
     }
+}
+
+/// The number of elements of a collection whose size is known, which `len` and `is_empty` take:
+/// a string's is its number of characters.
+fn size(seq: &Value) -> anyhow::Result<u128> {
+    let unknown = || anyhow!("cannot determine the length of {}", seq.static_type());
+    let Value::Object(obj) = seq else {
+        return Err(unknown());
+    };
+    let size = match obj.as_ref() {
+        Object::List(l) => l.borrow().len(),
+        Object::Deque(d) => d.borrow().len(),
+        Object::String(s) => s.char_count(),
+        Object::Map { entries, .. } => entries.borrow().len(),
+        Object::MinHeap(h) => h.borrow().len(),
+        Object::MaxHeap(h) => h.borrow().len(),
+        Object::Range(range) => return Ok(range.len()),
+        _ => return Err(unknown()),
+    };
+    Ok(size as u128)
+}
+
+/// The runs of `seq`, a new one starting between two neighbours `same` gives `false` for.
+fn chunk_by_with(
+    seq: &Value,
+    mut same: impl FnMut(&Value, &Value) -> anyhow::Result<bool>,
+) -> anyhow::Result<Value> {
+    let mut chunks = Vec::new();
+    let mut chunk: Vec<Value> = Vec::new();
+    for element in seq
+        .iter()
+        .ok_or_else(|| anyhow!("chunk_by requires a sequence"))?
+    {
+        if let Some(last) = chunk.last()
+            && !same(last, &element)?
+        {
+            chunks.push(Value::list(std::mem::take(&mut chunk)));
+        }
+        chunk.push(element);
+    }
+    if !chunk.is_empty() {
+        chunks.push(Value::list(chunk));
+    }
+    Ok(Value::list(chunks))
 }
 
 fn transpose(seq: &Value) -> anyhow::Result<Value> {
@@ -1009,20 +1244,13 @@ fn scan_into(
 }
 
 pub mod extra {
-    use ndc_core::{FunctionRegistry, StaticType};
+    use ndc_core::FunctionRegistry;
     use ndc_vm::NativeSpec;
     use ndc_vm::error::VmError;
     use ndc_vm::value::{NativeFunc, Object, Value};
     use std::rc::Rc;
 
     pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
-        // A tuple's elements have their own types, and a signature can't say
-        // "a tuple of any length", so each length up to twelve, as far as
-        // Rust's standard library goes for tuples, gets one that says which.
-        const LONGEST: usize = 12;
-        let names = |count: usize| {
-            ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"][..count].to_vec()
-        };
         // Every tuple, the empty one too, has a length.
         let tuple_len = |args: &[Value]| match args {
             [Value::Object(object)] => match object.as_ref() {
@@ -1031,47 +1259,43 @@ pub mod extra {
             },
             _ => Err(VmError::native("len of a tuple takes a tuple")),
         };
-        env.declare_global_fn(NativeSpec::new(
+        env.declare_global_fn(NativeSpec::with_signature(
             "len",
             "Returns the number of elements of a tuple.",
-            move || StaticType::Function {
-                parameters: Some(vec![StaticType::unit()]),
-                return_type: Box::new(StaticType::Int),
-            },
+            "<..A>((..A)) -> Int",
             move || NativeFunc::Simple(Box::new(tuple_len)),
         ));
-        for length in 1..=LONGEST {
-            let names = names(length);
-            let parameters = names.join(", ");
-            let tuple = if length == 1 {
-                "(A,)".to_string()
-            } else {
-                format!("({parameters})")
-            };
+        for (name, signature, documentation) in [
+            (
+                "first",
+                "<A, ..R>((A, ..R)) -> A",
+                "Returns the first element of a tuple.",
+            ),
+            (
+                "last",
+                "<..R, A>((..R, A)) -> A",
+                "Returns the last element of a tuple.",
+            ),
+        ] {
             env.declare_global_fn(NativeSpec::with_signature(
-                "len",
-                "Returns the number of elements of a tuple.",
-                format!("<{parameters}>({tuple}) -> Int"),
-                move || NativeFunc::Simple(Box::new(tuple_len)),
+                name,
+                documentation,
+                signature,
+                move || NativeFunc::Simple(Box::new(move |args| tuple_end(args, name == "first"))),
             ));
-            for (name, returns, documentation) in [
-                ("first", names[0], "Returns the first element of a tuple."),
-                (
-                    "last",
-                    names[length - 1],
-                    "Returns the last element of a tuple.",
-                ),
-            ] {
-                env.declare_global_fn(NativeSpec::with_signature(
-                    name,
-                    documentation,
-                    format!("<{parameters}>({tuple}) -> {returns}"),
-                    move || {
-                        NativeFunc::Simple(Box::new(move |args| tuple_end(args, name == "first")))
-                    },
-                ));
-            }
         }
+        env.declare_global_fn(NativeSpec::with_signature(
+            "++",
+            "Concatenates two tuples into a new tuple.",
+            "<..A, ..B>((..A), (..B)) -> (..A, ..B)",
+            move || NativeFunc::Simple(Box::new(concatenate)),
+        ));
+        // Each length of the sequences zipped, up to twelve, gets its own
+        // overload, as Rust's standard library does for tuples.
+        const LONGEST: usize = 12;
+        let names = |count: usize| {
+            ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"][..count].to_vec()
+        };
         // Two or more sequences zip into tuples of their elements.
         for length in 2..=LONGEST {
             let names = names(length);
@@ -1094,6 +1318,17 @@ pub mod extra {
     }
 
     const ZIP_DOCUMENTATION: &str = "Zips two or more sequences together into a list of tuples. The result length is the minimum length of the inputs.";
+
+    /// The tuple of the elements of the two tuples in `args`, in order.
+    fn concatenate(args: &[Value]) -> Result<Value, VmError> {
+        let [Value::Object(left), Value::Object(right)] = args else {
+            return Err(VmError::native("expected two tuples".to_string()));
+        };
+        let (Object::Tuple(left), Object::Tuple(right)) = (left.as_ref(), right.as_ref()) else {
+            return Err(VmError::native("expected two tuples".to_string()));
+        };
+        Ok(Value::tuple(left.iter().chain(right).cloned().collect()))
+    }
 
     /// The first or last element of the tuple in `args`.
     fn tuple_end(args: &[Value], first: bool) -> Result<Value, VmError> {

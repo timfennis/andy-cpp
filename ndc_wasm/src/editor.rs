@@ -78,4 +78,21 @@ mod tests {
         );
         assert_eq!(editor.hover(9, 9), "null");
     }
+
+    // The playground marks what an error says at each place it points to.
+    #[test]
+    fn a_diagnostic_has_the_related_information_the_editor_reads() {
+        let mut editor = Editor::new();
+        let diagnostics = editor.set_text("let xs = [1, \"a\"];");
+        assert!(
+            diagnostics.contains(
+                r#""relatedInformation":[{"location":{"uri":"untitled:document","range":"#
+            ),
+            "{diagnostics}"
+        );
+        assert!(
+            diagnostics.contains(r#""message":"this is an Int""#),
+            "{diagnostics}"
+        );
+    }
 }

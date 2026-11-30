@@ -21,11 +21,11 @@ pub(crate) mod generics;
 mod instances;
 mod solver;
 
-use assignments::DeferredWrite;
+use assignments::{DeferredWrite, WriteTarget};
 use declarations::FunctionDeclaration;
 pub use generics::tied_natives;
 use instances::{Cast, GenericUse, Pending, Scheme};
-use solver::{Constraint, EarlyPick, Origin, Waiting};
+use solver::{Constraint, EarlyPick, Iterated, Origin, Waiting};
 #[cfg(test)]
 mod tests;
 
@@ -176,10 +176,13 @@ pub struct Analyser {
 /// What a function returns.
 #[derive(Debug)]
 pub(super) struct Returns {
-    /// Its annotated return type.
-    annotated: Option<StaticType>,
-    /// The type its values have in common, without an annotation.
-    joined: Option<StaticType>,
+    /// Its name, if it has one.
+    function: Option<String>,
+    /// Its annotated return type, with where the annotation is.
+    annotated: Option<(StaticType, Span)>,
+    /// The type its values have in common, without an annotation, with
+    /// where the first of them is.
+    joined: Option<(StaticType, Span)>,
 }
 
 impl Analyser {
@@ -372,7 +375,11 @@ impl Analyser {
     /// the rest of the program is still checked. An error in a generic
     /// function's body, found by a copy of its constraints at a call or by
     /// the instance a call needs, is the call's: it's reported there, with
-    /// notes pointing into the function. The same error is reported once.
+    /// notes pointing into the function. The same error is reported once,
+    /// and so is an error a call already got for another place in the
+    /// function, with a note at each: in `fn f(t) => (t[0], t[1]); f(1)`,
+    /// `f(1)` gets one error that `[]` can't index an Int, with notes at
+    /// `t[0]` and `t[1]`.
     fn emit(&mut self, err: AnalysisError) {
         let mut calls = self
             .recording
@@ -383,9 +390,14 @@ impl Analyser {
                 .flat_map(|frames| frames.iter())
                 .map(|frame| (frame.name.clone(), frame.call)),
         );
+        let through_calls = !calls.is_empty();
         let err = err.through_calls(calls.iter().map(|(name, call)| (name.as_str(), *call)));
-        if !self.result.errors.contains(&err) {
-            self.result.errors.push(err);
+        let known = self.result.errors.iter_mut().find(|known| {
+            **known == err || (through_calls && known.says_the_same_at_the_same_place(&err))
+        });
+        match known {
+            Some(known) => known.add_notes_of(err),
+            None => self.result.errors.push(err),
         }
     }
 
@@ -554,19 +566,21 @@ impl Analyser {
         typ.replace(&|part| matches!(part, StaticType::Iterable(_)).then_some(StaticType::Error))
     }
 
-    /// Analyses a top-level statement. Names resolve first; a statement with
-    /// unresolved names isn't analysed further, which would only repeat its errors.
-    /// The names it still declared are bound as failed checks, so in
-    /// `fn f() { missing } let g = f`, only `missing` is reported.
+    /// Analyses a top-level statement. Names resolve first. A name nothing
+    /// declares is a failed check, so in `for l in ls { xs.push(l.missing) }`,
+    /// only `missing` is reported and `xs` holds failed checks. A statement
+    /// that didn't resolve for another reason, as `fn f(a, a) {}`, isn't
+    /// analysed further. The names it still declared are bound as failed
+    /// checks, so in `fn f(a, a) {} let g = f`, only `a` is reported.
     pub fn analyse(&mut self, expr_loc: &ExpressionLocation) -> StaticType {
         self.vars.prune_literals();
         let bound_before = self.resolver.current_bindings().len();
-        self.resolver.resolve_statement(expr_loc);
+        let resolved = self.resolver.resolve_statement(expr_loc);
         let name_errors = self.resolver.take_errors();
-        if !name_errors.is_empty() {
-            self.result
-                .errors
-                .extend(name_errors.into_iter().map(AnalysisError::from));
+        self.result
+            .errors
+            .extend(name_errors.into_iter().map(AnalysisError::from));
+        if !resolved {
             let declared = self.resolver.current_bindings()[bound_before..].to_vec();
             for symbol in declared {
                 self.types.declare(symbol, StaticType::Error);
@@ -686,7 +700,8 @@ impl Analyser {
             Expression::Assignment { l_value, r_value } => {
                 let old_type = self.analyse_assignment_target(l_value, *span);
                 let new_type = self.analyse_expr(r_value);
-                self.validate_assignment_write(l_value, &old_type, &new_type, *span);
+                // A write that doesn't fit is the value's error.
+                self.validate_assignment_write(l_value, &old_type, &new_type, r_value.span);
 
                 StaticType::unit()
             }
@@ -759,7 +774,12 @@ impl Analyser {
                     return StaticType::unit();
                 };
                 let false_type = self.analyse_expr(on_false);
-                self.join(&true_type, &false_type, *span)
+                self.join(
+                    &true_type,
+                    &false_type,
+                    [value_span(on_true), value_span(on_false)],
+                    *span,
+                )
             }
             Expression::While {
                 expression,
@@ -789,7 +809,10 @@ impl Analyser {
                         ..
                     } => {
                         let typ = self.analyse_expr(default);
-                        Some(self.constrain_default_value(typ, default.span))
+                        Some((
+                            self.constrain_default_value(typ, default.span),
+                            default.span,
+                        ))
                     }
                     _ => None,
                 };
@@ -797,10 +820,17 @@ impl Analyser {
                     // Reads can produce the default value, so it's one of the
                     // map's values: `%{:"none", x: x for x in xs}` holds
                     // Strings as well as what `xs` does.
-                    (StaticType::Map { key, value }, Some(default)) => StaticType::Map {
-                        key,
-                        value: Box::new(self.join(&value, &default, *span)),
-                    },
+                    (StaticType::Map { key, value }, Some((default, default_span))) => {
+                        StaticType::Map {
+                            key,
+                            value: Box::new(self.join(
+                                &value,
+                                &default,
+                                [*span, default_span],
+                                *span,
+                            )),
+                        }
+                    }
                     (typ, _) => typ,
                 }
             }
@@ -949,7 +979,11 @@ impl Analyser {
                 let sequence_type = self.analyse_expr(sequence);
                 self.settle_number_literals(&sequence_type);
 
-                let found_type = self.constrain_iteration(sequence_type, sequence_span);
+                let found_type = self.constrain_iteration(
+                    sequence_type,
+                    sequence_span,
+                    Iterated::Loop(sequence.id),
+                );
 
                 self.loops.push(false);
                 // A `for` binder has no type annotation.
@@ -1074,13 +1108,31 @@ impl Analyser {
     /// type, and each value it returns has to fit it. Without one, it
     /// returns the type its values join as, as with [`Self::join`].
     fn add_return(&mut self, returns: &mut Returns, value: &ExpressionLocation, typ: StaticType) {
-        if let Some(annotated) = &returns.annotated {
-            self.check_write(annotated, &typ, value.span);
+        if let Some((annotated, annotation)) = &returns.annotated {
+            if !self.accepts_write(annotated, &typ) {
+                let target = WriteTarget::Return {
+                    function: returns.function.clone(),
+                    annotation: *annotation,
+                };
+                self.emit_rejected_write(annotated, &typ, value_span(value), Some(target));
+            }
             return;
         }
         returns.joined = Some(match returns.joined.take() {
-            Some(joined) => self.join(&joined, &typ, value.span),
-            None => typ,
+            Some((joined, first)) => (
+                self.join(&joined, &typ, [first, value_span(value)], value.span),
+                first,
+            ),
+            None => (typ, value_span(value)),
         });
+    }
+}
+
+/// Where the value of `expression` comes from: the last statement of a
+/// block, as `x` in `{ let x = 1; x }`, or else the expression itself.
+fn value_span(expression: &ExpressionLocation) -> Span {
+    match &expression.expression {
+        Expression::Block { statements } => statements.last().map_or(expression.span, value_span),
+        _ => expression.span,
     }
 }

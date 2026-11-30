@@ -1,6 +1,6 @@
 // A map of Ints calls `fallback` for a missing key, which gives an `Any`,
 // not an Int.
-// expect-error: mismatched types
+// expect-error: can't assign a %{Unknown: Any} to `m`, which holds a %{String: Int}
 fn fallback() -> Any => 1;
 let m: %{String: Int} = %{:fallback};
 print(m["a"]);

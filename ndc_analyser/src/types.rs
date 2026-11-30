@@ -160,16 +160,20 @@ pub(crate) struct TypeVars {
     /// The variables made as what an empty `[]`, `%{}` or `None` holds, in
     /// the order they were made: see [`Self::fresh_contents`].
     contents: Vec<TypeVar>,
+    /// The variables a function's body has for the type parameters it
+    /// declares, as `V` in `fn f<K, V>(m: %{K: V})`, and those they were
+    /// made the same as: see [`Self::mark_type_parameter`].
+    type_parameters: HashSet<TypeVar>,
 }
 
 /// Two values of a literal that share no type, as `1` and `"a"` in `[1,
-/// "a"]`, with where the literal is.
+/// "a"]`, each with where it is, and where the literal is.
 #[derive(Debug, Clone)]
 pub(crate) struct Unshared {
     /// The literal's element type, as it was made.
     pub(crate) literal: TypeVar,
-    pub(crate) first: StaticType,
-    pub(crate) second: StaticType,
+    pub(crate) first: (StaticType, Span),
+    pub(crate) second: (StaticType, Span),
     pub(crate) span: Span,
 }
 
@@ -354,7 +358,7 @@ mod tests {
         let unshared = vars.take_unshared();
         assert_eq!(unshared.len(), 1);
         assert_eq!(
-            (&unshared[0].first, &unshared[0].second),
+            (&unshared[0].first.0, &unshared[0].second.0),
             (&StaticType::String, &StaticType::Int)
         );
     }

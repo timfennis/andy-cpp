@@ -1,0 +1,3 @@
+// An Int that overflows in a function a native calls keeps its help.
+// expect-error: write one operand as a Number, as in `2n ^ 100`
+print([100].map(fn(x) => 2 ^ x));

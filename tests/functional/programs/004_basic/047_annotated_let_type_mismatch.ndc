@@ -1,2 +1,2 @@
-// expect-error: mismatched types: found String but expected Int
+// expect-error: can't assign a String to `x`, which holds an Int
 let x: Int = "hello";

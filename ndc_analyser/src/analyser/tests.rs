@@ -101,7 +101,7 @@ fn destructuring_assignment_checks_each_target() {
     assert_analysis_error(
         "let a: Int = 1; let b = 2; (a, b) = (\"s\", 2);",
         vec![],
-        "mismatched types",
+        "can't assign a String to `a`, which holds an Int",
     );
     assert_analysis_error(
         "let a = 1; let b = 2; (a, b) = (1, 2, 3);",
@@ -174,7 +174,7 @@ fn a_function_returns_the_join_of_its_body_and_every_return() {
     let error = result.errors.iter().exactly_one().expect("one error");
     assert_eq!(
         error.to_string(),
-        "values of different types: (String, Int, Int) and (Int, String, Int) share no type"
+        "values of different types: (String, Int, Int) and (Int, String, Int)"
     );
 }
 
@@ -187,7 +187,7 @@ fn annotated_identifier_augmented_assignment_rejects_widening() {
     assert_analysis_error(
         "let x: Int = 3; x += 0.5;",
         vec![("+".to_string(), add)],
-        "mismatched types: found Float but expected Int",
+        "can't assign a Float to `x`, which holds an Int",
     );
 }
 
@@ -253,7 +253,7 @@ fn annotated_declaration_rejects_a_mismatched_container_literal() {
     assert_analysis_error(
         "let x: %{Int: Int} = %{\"a\": 1};",
         vec![],
-        "mismatched types: found %{String: Int} but expected %{Int: Int}",
+        "can't assign a %{String: Int} to `x`, which holds a %{Int: Int}",
     );
 }
 
@@ -286,7 +286,16 @@ fn map_default_value_contributes_to_value_type() {
 /// declaration: the names it declared are bound as failed, so using them adds
 /// no second error.
 fn assert_one_error_then_failed(source: &str, expected: &str) {
-    let (last_type, result) = analyse_with_globals(source, vec![]);
+    assert_one_error_then_failed_with(source, vec![], expected);
+}
+
+/// As [`assert_one_error_then_failed`], with `globals` declared.
+fn assert_one_error_then_failed_with(
+    source: &str,
+    globals: Vec<(String, StaticType)>,
+    expected: &str,
+) {
+    let (last_type, result) = analyse_with_globals(source, globals);
     assert_eq!(result.errors.len(), 1, "errors: {:?}", result.errors);
     assert!(
         result.errors[0].to_string().contains(expected),
@@ -319,12 +328,12 @@ fn an_annotated_name_the_value_has_no_part_for_keeps_its_annotation() {
 }
 
 #[test]
-fn a_statement_with_an_unknown_name_binds_its_declarations_as_failed() {
+fn a_name_nothing_declares_is_a_failed_check() {
     for source in [
-        "fn f() { missing; } let g = f; g",
-        "fn f() { missing; } f()",
+        "fn f() { missing } let g = f; g",
+        "fn f() { missing } f()",
         // Read from inside another function.
-        "fn f() { missing; } fn g() { f } g()",
+        "fn f() { missing } fn g() { f } g()",
         "let a = missing; a",
         "let (a, b) = missing; b",
     ] {
@@ -333,6 +342,42 @@ fn a_statement_with_an_unknown_name_binds_its_declarations_as_failed() {
             "Identifier missing has not previously been declared",
         );
     }
+    // The rest of the statement is analysed, so what it pushes is failed.
+    for source in [
+        "let xs = []; for x in [1] { let y = x.missing; xs.push(y); } xs",
+        "let xs = []; for x in [1] { xs.push(missing(x)); } xs",
+    ] {
+        assert_one_error_then_failed_with(
+            source,
+            natives(&[("push", "<T>([T], T)")]),
+            "Identifier missing has not previously been declared",
+        );
+    }
+}
+
+#[test]
+fn every_name_nothing_declares_is_reported() {
+    let (_, result) = analyse_with_globals("let x = missing(other);", vec![]);
+    let errors = result
+        .errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        errors,
+        [
+            "Identifier missing has not previously been declared",
+            "Identifier other has not previously been declared",
+        ]
+    );
+}
+
+#[test]
+fn a_statement_that_fails_to_resolve_binds_its_declarations_as_failed() {
+    assert_one_error_then_failed(
+        "fn f(a, a) { a } let g = f; g",
+        "Illegal redefinition of parameter a",
+    );
 }
 
 #[test]
@@ -424,14 +469,15 @@ fn a_variable_keeps_its_inferred_type() {
     .concat();
     let scalar = "mismatched types: found Float but expected Int";
     let list = "mismatched types: found [Float] but expected [Int]";
+    let variable = |name| format!("can't assign a Float to `{name}`, which holds an Int");
     for (source, expected) in [
-        ("let x = one(); x = 0.5;", scalar),
-        ("let x = one(); x += 0.5;", scalar),
+        ("let x = one(); x = 0.5;", &*variable("x")),
+        ("let x = one(); x += 0.5;", &variable("x")),
         (
             "let a = one(); let b = one(); (a, b) = (0.5, one());",
-            scalar,
+            &variable("a"),
         ),
-        ("for x in [one()] { x = 0.5; }", scalar),
+        ("for x in [one()] { x = 0.5; }", &variable("x")),
         ("let values = [one()]; values[0] = 0.5;", scalar),
         ("let values = [one()]; values[0..1] = [0.5];", list),
         ("let values = [one()]; values[0] += 0.5;", scalar),
@@ -455,7 +501,7 @@ fn an_any_value_takes_a_cast_to_be_stored_in_a_typed_variable() {
     )];
     assert_eq!(
         errors("let x = 3; x = anything(); x", any_value.clone()),
-        vec!["mismatched types: found Any but expected Int"]
+        vec!["can't assign an Any to `x`, which holds an Int"]
     );
     assert_eq!(
         analyse_last_type_with_globals(
@@ -622,7 +668,7 @@ fn a_function_annotation_types_a_variable() {
     );
     assert_eq!(
         errors("let f: fn(Int) -> Int = fn(x: String) => x;", vec![]),
-        vec!["mismatched types: found fn(String) -> String but expected fn(Int) -> Int"]
+        vec!["can't assign a fn(String) -> String to `f`, which holds a fn(Int) -> Int"]
     );
 }
 
@@ -1010,13 +1056,13 @@ fn a_waiting_call_does_not_commit_to_a_narrower_overload_too_early() {
 #[test]
 fn a_failed_op_assignment_is_reported_once() {
     let globals = [
-        natives(&[("++", "(String, String) -> String")]),
+        natives(&[("+", "(String, String) -> String")]),
         index_natives(),
     ]
     .concat();
     assert_eq!(
-        errors("let g = fn(xs) { xs[0] ++= \"a\"; }; g([1]);", globals),
-        vec!["No function called '++' found that matches the arguments 'Int, String'"]
+        errors("let g = fn(xs) { xs[0] += \"a\"; }; g([1]);", globals),
+        vec!["No function called '+' found that matches the arguments 'Int, String'"]
     );
 }
 
@@ -1044,7 +1090,7 @@ fn a_field_write_settles_the_receiver_like_a_field_read() {
 fn an_error_shows_what_isnt_known_yet_as_unknown() {
     assert_eq!(
         errors("let f = fn(x) -> Int { [x] };", vec![]),
-        vec!["mismatched types: found [Unknown] but expected Int"]
+        vec!["can't return a [Unknown] from a function that returns an Int"]
     );
 }
 
@@ -1079,11 +1125,11 @@ fn a_waiting_call_does_not_commit_to_an_overload_taking_any_instead() {
 
 #[test]
 fn an_operator_waits_while_an_operand_could_still_be_a_tuple() {
-    // `x ++ "!"` could also apply to each string of a tuple.
-    let globals = natives(&[("++", "(String, String) -> String")]);
+    // `x + "!"` could also apply to each string of a tuple.
+    let globals = natives(&[("+", "(String, String) -> String")]);
     assert_eq!(
         analyse_last_type_with_globals(
-            "let suffix = fn(x) => x ++ \"!\"; suffix((\"a\", \"b\"))",
+            "let suffix = fn(x) => x + \"!\"; suffix((\"a\", \"b\"))",
             globals
         ),
         StaticType::Tuple(vec![StaticType::String, StaticType::String])
@@ -1106,6 +1152,29 @@ fn an_operator_whose_overload_takes_tuples_whole_does_not_wait() {
     assert_eq!(
         analyse_last_type_with_globals("let one = fn(x) => x == 1; one((1, 2))", globals),
         StaticType::Bool
+    );
+}
+
+#[test]
+fn a_call_whose_overloads_all_return_one_type_returns_it_before_the_pick() {
+    // Whichever `to_int` `x` picks, it returns an Int; `echo`'s depend on it.
+    let globals = natives(&[
+        ("to_int", "(Float) -> Int"),
+        ("to_int", "(String) -> Int"),
+        ("echo", "(Float) -> Float"),
+        ("echo", "(String) -> String"),
+    ]);
+    let returns = |source: &str| {
+        let (_, result) = analyse_with_globals(source, globals.clone());
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let returns = result.analysis.inferred_return_types.values();
+        returns.map(ToString::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(returns("fn f(x) { let n = to_int(x); n }"), ["Int"]);
+    assert_ne!(returns("fn f(x) { let s = echo(x); s }"), ["Float"]);
+    assert_eq!(
+        analyse_last_type_with_globals("fn f(x) => to_int(x); f(\"1\")", globals.clone()),
+        StaticType::Int
     );
 }
 
@@ -1231,7 +1300,7 @@ fn a_return_annotation_settles_what_the_body_left_unknown() {
     // Each value returned has to fit the annotation.
     assert_eq!(
         errors("fn f(x) -> Int { if x { return \"s\"; } 1 }", vec![]),
-        vec!["mismatched types: found String but expected Int"]
+        vec!["can't return a String from `f`, which returns an Int"]
     );
 }
 
@@ -1479,6 +1548,105 @@ fn an_error_in_a_generic_body_is_the_outermost_calls() {
             ("inc(x)", "`twice` calls `inc` here"),
             ("x + 1", "`inc` needs this"),
         ]
+    );
+}
+
+#[test]
+fn one_call_gets_one_error_for_each_message_with_a_note_at_each_place() {
+    let source = "fn f(x) { x + 1; x + 2 } f(\"a\");";
+    let (_, result) = analyse_with_globals(source, ambiguous_plus());
+    let [error] = &result.errors[..] else {
+        panic!("one error expected: {:?}", result.errors);
+    };
+    let text = |span: Span| &source[span.range()];
+    assert_eq!(text(error.span()), "f(\"a\")");
+    assert_eq!(
+        error
+            .notes()
+            .iter()
+            .map(|(span, note)| (text(*span), note.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("x + 1", "`f` needs this"), ("x + 2", "`f` needs this")]
+    );
+}
+
+// Each of two values that share no type is labelled with its type: here
+// the returns of a generic function, found while checking a call of it.
+#[test]
+fn values_that_share_no_type_are_each_labelled() {
+    let source = "fn f(x) { if true { return x; } let best = 1.5; return best; } f(\"a\");";
+    let (_, result) = analyse_with_globals(source, vec![]);
+    let [error] = &result.errors[..] else {
+        panic!("one error expected: {:?}", result.errors);
+    };
+    let text = |span: Span| &source[span.range()];
+    assert_eq!(
+        error.to_string(),
+        "values of different types: String and Float"
+    );
+    assert_eq!(text(error.span()), "f(\"a\")");
+    assert_eq!(error.label(), Some("in this call of `f`"));
+    assert_eq!(
+        error
+            .notes()
+            .iter()
+            .map(|(span, note)| (text(*span), note.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("best", "this is a Float"), ("x", "this is a String")]
+    );
+}
+
+// An assignment that doesn't fit its variable is the value's error, with a
+// note at the name whose declaration gave the variable its type.
+#[test]
+fn an_assignment_that_does_not_fit_points_at_the_declaration() {
+    let source = "let a, b = 0, 0;\nb = \"x\";";
+    let (_, result) = analyse_with_globals(source, vec![]);
+    let [error] = &result.errors[..] else {
+        panic!("one error expected: {:?}", result.errors);
+    };
+    let text = |span: Span| &source[span.range()];
+    assert_eq!(
+        error.to_string(),
+        "can't assign a String to `b`, which holds an Int"
+    );
+    assert_eq!(text(error.span()), "\"x\"");
+    assert_eq!(error.label(), Some("this is a String"));
+    assert_eq!(
+        error
+            .notes()
+            .iter()
+            .map(|(span, note)| (text(*span), note.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("b", "`b` is declared as an Int here")]
+    );
+    // The help about writing a number with a `.` is only for numbers.
+    assert_eq!(error.help_text(), None);
+}
+
+// A value a function returns that doesn't fit its annotation is the
+// value's error, with a note at the annotation: here the body's last value.
+#[test]
+fn a_return_that_does_not_fit_points_at_the_annotation() {
+    let source = "fn f() -> Int { let y = 1; \"x\" }";
+    let (_, result) = analyse_with_globals(source, vec![]);
+    let [error] = &result.errors[..] else {
+        panic!("one error expected: {:?}", result.errors);
+    };
+    let text = |span: Span| &source[span.range()];
+    assert_eq!(
+        error.to_string(),
+        "can't return a String from `f`, which returns an Int"
+    );
+    assert_eq!(text(error.span()), "\"x\"");
+    assert_eq!(error.label(), Some("this is a String"));
+    assert_eq!(
+        error
+            .notes()
+            .iter()
+            .map(|(span, note)| (text(*span), note.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("Int", "`f` is declared to return an Int here")]
     );
 }
 
@@ -1880,7 +2048,7 @@ fn an_error_after_a_failed_call_is_still_reported() {
         ),
         vec![
             "No function called 'len' found that matches the arguments 'Bool'",
-            "mismatched types: found Int but expected String",
+            "can't assign an Int to `s`, which holds a String",
             "No function called 'sum' found that matches the arguments '[String]'",
         ]
     );
@@ -2087,4 +2255,83 @@ fn a_named_function_declared_as_a_statement_is_accepted() {
     ] {
         assert_eq!(errors(source, vec![]), Vec::<String>::new(), "{source}");
     }
+}
+
+/// Tuple concatenation and the ends of a tuple, with list overloads beside
+/// them, as the stdlib has them.
+fn spread_natives() -> Vec<(String, StaticType)> {
+    let mut globals = natives(&[
+        ("++", "<T>([T], [T]) -> [T]"),
+        ("++", "<..A, ..B>((..A), (..B)) -> (..A, ..B)"),
+        ("first", "<T>([T]) -> T"),
+        ("first", "<A, ..R>((A, ..R)) -> A"),
+        ("last", "<..R, A>((..R, A)) -> A"),
+        ("push", "<T>([T], T)"),
+    ]);
+    globals.extend(index_natives());
+    globals
+}
+
+#[test]
+fn a_signature_with_a_spread_takes_a_tuple_of_any_length() {
+    let tuple = |elements: Vec<StaticType>| StaticType::Tuple(elements);
+    assert_eq!(
+        analyse_last_type_with_globals("(1, \"a\") ++ (2.5, ())", spread_natives()),
+        tuple(vec![
+            StaticType::Int,
+            StaticType::String,
+            StaticType::Float,
+            StaticType::unit()
+        ])
+    );
+    assert_eq!(
+        analyse_last_type_with_globals("() ++ ()", spread_natives()),
+        StaticType::unit()
+    );
+    assert_eq!(
+        analyse_last_type_with_globals(
+            "let t = (1, \"a\", 2.5, true); (first(t), last(t))",
+            spread_natives()
+        ),
+        tuple(vec![StaticType::Int, StaticType::Bool])
+    );
+    // `first` takes no empty tuple, and `last` no list.
+    assert_analysis_error("first(())", spread_natives(), "first");
+    assert_analysis_error("last([1])", spread_natives(), "last");
+}
+
+#[test]
+fn a_type_argument_for_a_spread_is_a_tuple_type() {
+    let globals = || natives(&[("len", "<..A>((..A)) -> Int")]);
+    assert_eq!(
+        analyse_last_type_with_globals("len::<(Int, String)>((1, \"a\"))", globals()),
+        StaticType::Int
+    );
+    assert_analysis_error("len::<(Int, String)>((1, 2))", globals(), "len");
+    assert_analysis_error("len::<Int>((1,))", globals(), "len");
+}
+
+#[test]
+fn a_call_with_a_spread_waits_for_its_argument_to_be_a_tuple() {
+    // `xs[0]` could be a tuple of any length until `push` says it's a
+    // `(String,)`, as it could be one of each length were there an overload
+    // per length.
+    assert_eq!(
+        analyse_last_type_with_globals(
+            "let xs = []; let t = xs[0] ++ (1,); xs.push((\"a\",)); t",
+            spread_natives()
+        ),
+        StaticType::Tuple(vec![StaticType::String, StaticType::Int])
+    );
+    // A function's parameter gets its tuple at each call.
+    assert_eq!(
+        analyse_last_type_with_globals(
+            "fn ends(t) => (first(t), last(t)); (ends((1, \"a\")), ends((true,)))",
+            spread_natives()
+        ),
+        StaticType::Tuple(vec![
+            StaticType::Tuple(vec![StaticType::Int, StaticType::String]),
+            StaticType::Tuple(vec![StaticType::Bool, StaticType::Bool]),
+        ])
+    );
 }

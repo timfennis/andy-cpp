@@ -392,7 +392,7 @@ fn wrong_mode(mode: NumericMode, value: &Value) -> VmError {
 }
 
 fn eval_int_binary(operation: BinaryOperation, left: i64, right: i64) -> Result<i64, VmError> {
-    let failed = || VmError::native(ndc_vm::integer_overflow(left, operation.name(), right));
+    let failed = || ndc_vm::integer_overflow(left, operation.name(), right);
 
     // Each operation carries its own precondition, so add, subtract and
     // multiply test nothing but their own overflow flag.
@@ -528,12 +528,10 @@ fn compare_operands(args: &[Value]) -> Result<Ordering, VmError> {
 
 /// The parameter lists of the comparisons, for the values that have an
 /// order: numbers of any kind, against each other, strings, booleans, and
-/// lists and tuples of what has an order, a tuple of each length up to
-/// twelve, as `first` and `last` take, with one of the same length. The empty
-/// tuple's is declared apart, as a signature can't spell it. Maps, deques,
-/// options, structs and functions have none, and neither do values of two
-/// different kinds. A list or tuple of what has no order still passes as one:
-/// that needs a constraint on the type parameter.
+/// lists and tuples of what has an order, a tuple with one of the same
+/// length. Maps, deques, options, structs and functions have none, and
+/// neither do values of two different kinds. A list or tuple of what has no
+/// order still passes as one: that needs a constraint on the type parameter.
 fn orderable_parameters() -> Vec<String> {
     let numbers = ["Int", "Float", "Number"];
     let mut parameters = Vec::new();
@@ -545,13 +543,7 @@ fn orderable_parameters() -> Vec<String> {
     parameters.push("(String, String)".to_string());
     parameters.push("(Bool, Bool)".to_string());
     parameters.push("<T>([T], [T])".to_string());
-    for arity in 1..=12 {
-        let names = (0..arity)
-            .map(|index| char::from(b'A' + index).to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        parameters.push(format!("<{names}>(({names},), ({names},))"));
-    }
+    parameters.push("<..A>((..A), (..A))".to_string());
     parameters
 }
 
@@ -581,13 +573,6 @@ fn register_comparisons(env: &mut FunctionRegistry<NativeSpec>) {
         for parameters in orderable_parameters() {
             declare_operator(env, name, format!("{parameters} -> Bool"), docs, operator);
         }
-        let unit = StaticType::unit();
-        env.declare_global_fn(NativeSpec::operator(
-            name,
-            docs,
-            move || function_type(vec![unit.clone(), unit], StaticType::Bool),
-            operator,
-        ));
     }
 
     declare_operator(
@@ -620,14 +605,6 @@ fn register_comparisons(env: &mut FunctionRegistry<NativeSpec>) {
         for parameters in orderable_parameters() {
             declare_signature(env, name, format!("{parameters} -> Int"), docs, compare);
         }
-        let unit = StaticType::unit();
-        declare(
-            env,
-            name,
-            docs,
-            move || function_type(vec![unit.clone(), unit], StaticType::Int),
-            compare,
-        );
     }
 }
 
@@ -820,7 +797,10 @@ where
                 } else {
                     accumulator.checked_add(*value)
                 }
-                .ok_or_else(|| VmError::native("integer aggregate overflowed".to_string()))
+                .ok_or_else(|| {
+                    VmError::native("integer aggregate overflowed")
+                        .with_help(&ndc_vm::AGGREGATES_OF_ANY_SIZE)
+                })
             })?;
             Ok(Value::Int(value))
         }
@@ -1160,6 +1140,17 @@ fn register_conversions(env: &mut FunctionRegistry<NativeSpec>) {
         );
     }
 
+    declare_signature(
+        env,
+        "int",
+        "(String, Int) -> Int",
+        "Reads a string as an integer written in a base from 2 to 36: `int(\"101\", 2)` gives `5`, `int(\"ff\", 16)` gives `255`.",
+        |args| {
+            arity(args, 2)?;
+            parse_int_in_base(&args[0], &args[1]).map(Value::Int)
+        },
+    );
+
     for left_mode in NumericMode::ALL {
         for right_mode in NumericMode::ALL {
             let output = left_mode.promote(right_mode);
@@ -1243,6 +1234,40 @@ fn convert_to_int(value: &Value) -> Result<i64, VmError> {
         Value::Int(_) | Value::Float(_) | Value::Number(_) => unreachable!("handled above"),
     };
     converted.ok_or_else(cannot_convert)
+}
+
+/// The `Int` the string `text` writes in base `base`: `"ff"` in base 16 is
+/// 255.
+fn parse_int_in_base(text: &Value, base: &Value) -> Result<i64, VmError> {
+    let Value::Int(base) = *base else {
+        return Err(VmError::native(format!(
+            "expected an Int base, got {}",
+            base.diagnostic_type()
+        )));
+    };
+    let radix = u32::try_from(base)
+        .ok()
+        .filter(|radix| (2..=36).contains(radix))
+        .ok_or_else(|| VmError::native(format!("a base is from 2 to 36, not {base}")))?;
+    let Value::Object(object) = text else {
+        return Err(VmError::native(format!(
+            "expected a String, got {}",
+            text.diagnostic_type()
+        )));
+    };
+    let Object::String(text) = object.as_ref() else {
+        return Err(VmError::native(format!(
+            "expected a String, got {}",
+            text.diagnostic_type()
+        )));
+    };
+    let text = text.borrow();
+    i64::from_str_radix(&text, radix).map_err(|err| {
+        VmError::native(format!(
+            "cannot parse {} as Int in base {base}: {err}",
+            quoted(&text)
+        ))
+    })
 }
 
 fn convert_to_float(value: &Value) -> Result<f64, VmError> {

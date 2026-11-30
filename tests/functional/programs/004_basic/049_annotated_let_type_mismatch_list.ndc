@@ -1,2 +1,2 @@
-// expect-error: mismatched types: found [Int] but expected [String]
+// expect-error: can't assign a [Int] to `x`, which holds a [String]
 let x: [String] = [1, 2, 3];

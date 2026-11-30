@@ -22,6 +22,17 @@ let my_map = %{
 print(my_map["apples"]);  // 60
 ```
 
+Reading a key the map doesn't have is an error. `get?` gives an [Option](./option.md) instead, and `remove?` takes the entry out and gives its value:
+
+```ndc
+let stock = %{"apples": 60};
+print(stock.get?("pears"));                // None
+print(stock.get?("pears").unwrap_or(0));   // 0
+print(stock.remove?("apples"), stock);     // Some(60) %{}
+```
+
+`clear` empties a map or a set.
+
 ## Default values
 
 ```ndc
@@ -83,9 +94,29 @@ for (k, v) in m {
 }
 ```
 
+A set iterates as its elements, and so do the functions that take any kind of sequence:
+
+```ndc
+let primes = %{2, 3, 5};
+for p in primes {
+    print(p);
+}
+print(primes.sum());  // 10
+```
+
 **Iteration order is unspecified.** Maps are hash-based, so keys may appear in any order.
 
 **Keys are snapshotted at the start of the loop.** A key added to the map during the loop isn't visited, and a key removed before the loop gets to it is skipped. Values read during iteration do reflect changes to existing keys. Functions that take a function, like `map` and `filter`, go over a map the same way.
+
+## Grouping
+
+`group_by(seq, key)` makes a map from each key the function gives to the elements with that key, in the order they came:
+
+```ndc
+let words = ["apple", "bean", "avocado"].group_by(fn(word) => word[0]);
+print(words["a"]);  // ["apple","avocado"]
+print(words["b"]);  // ["bean"]
+```
 
 ## Operators
 
@@ -93,11 +124,20 @@ for (k, v) in m {
 | :-: | --- | --- | --- |
 | `\|` | Union | `true` | `false` |
 | `&` | Intersection | `true` | `false` |
+| `-` | Difference: the keys of `lhs` that aren't in `rhs` | `true` | `false` |
 | `~` | [Symmetric difference](https://en.wikipedia.org/wiki/Symmetric_difference) | `true` | `false` |
 | `in` | Test if `lhs` is part of the Set or a key in the Map | `true` | `true` |
 | `==` | Equality | `false` | `true` |
 | `!=` | Inequality | `false` | `true` |
 
-> **Note:** The union, intersection and symmetric difference operations retain the default value from the **left operand**
+> **Note:** The union, intersection, difference and symmetric difference operations retain the default value from the **left operand**
 
 > **Note:** The equality operations ignore the default value
+
+`is_subset`, `is_superset` and `is_disjoint` compare the keys of two maps or sets:
+
+```ndc
+let small = %{1, 2};
+print(small.is_subset(%{1, 2, 3}));  // true
+print(small.is_disjoint(%{3}));      // true
+```

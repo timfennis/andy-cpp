@@ -85,8 +85,9 @@ impl Resolved {
         // A name the analyser picked nothing for, as one in the body of a
         // generic function nothing calls yet, could mean what the nearest
         // scope that declares it declares: every overload there.
+        // A name nothing declares means nothing.
         for (node, candidates) in resolver.references() {
-            if definitions.contains_key(&node) {
+            if definitions.contains_key(&node) || candidates.is_empty() {
                 continue;
             }
             let nearest = candidates
@@ -105,8 +106,8 @@ impl Resolved {
     }
 
     /// Where the name at `node` is declared: empty for a built-in, and
-    /// `None` for a name the resolver didn't get to, as one after an unknown
-    /// name in the same statement.
+    /// `None` for a name nothing declares, or one the resolver didn't get
+    /// to, as one after a duplicate parameter in the same statement.
     pub fn definitions_of(&self, node: NodeId) -> Option<&[Definition]> {
         self.definitions.get(&node).map(Vec::as_slice)
     }

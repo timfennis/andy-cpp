@@ -10,6 +10,8 @@ use ndc_resolver::NameResolutionError;
 pub struct AnalysisError {
     text: String,
     span: Span,
+    /// What it says at `span`, if anything more than that it's there.
+    label: Option<String>,
     help_text: Option<String>,
     /// Other places that explain the error, each with what it says there.
     notes: Vec<(Span, String)>,
@@ -30,6 +32,7 @@ impl AnalysisError {
         Self {
             text: text.into(),
             span,
+            label: None,
             help_text: None,
             notes: Vec::new(),
         }
@@ -37,6 +40,12 @@ impl AnalysisError {
 
     pub fn span(&self) -> Span {
         self.span
+    }
+
+    /// What the error says at its span, as `this is a Float`, if anything
+    /// more than that it's there.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
     }
 
     /// Advice on how to fix the error, rendered as a separate note under the
@@ -60,7 +69,7 @@ impl AnalysisError {
         calls: impl IntoIterator<Item = (&'a str, Span)>,
     ) -> Self {
         let calls = calls.into_iter().collect::<Vec<_>>();
-        let Some(&(_, outermost)) = calls.first() else {
+        let Some(&(outermost_function, outermost)) = calls.first() else {
             return self;
         };
         let mut notes = calls
@@ -73,10 +82,46 @@ impl AnalysisError {
             })
             .collect::<Vec<_>>();
         let (innermost, _) = calls[calls.len() - 1];
-        notes.push((self.span, format!("`{innermost}` needs this")));
+        let label = self
+            .label
+            .replace(format!("in this call of `{outermost_function}`"))
+            .unwrap_or_else(|| format!("`{innermost}` needs this"));
+        notes.push((self.span, label));
         notes.append(&mut self.notes);
         self.notes = notes;
         self.span = outermost;
+        self
+    }
+
+    /// Whether `other` says what this error says, where it says it, but for
+    /// its notes.
+    pub(crate) fn says_the_same_at_the_same_place(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.span == other.span
+            && self.label == other.label
+            && self.help_text == other.help_text
+    }
+
+    /// Adds the notes of `other` that this error doesn't have yet.
+    pub(crate) fn add_notes_of(&mut self, other: Self) {
+        for note in other.notes {
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
+    }
+
+    /// What a function that returns a set, where a function returning any
+    /// kind of sequence is expected, is told.
+    pub(crate) const SET_RETURNED_AS_SEQUENCE: &str = "a function that returns a set doesn't give its elements here: return `.keys()`, a list of them";
+
+    /// What a function value that would be given a set where it takes any
+    /// kind of sequence is told.
+    pub(crate) const SET_PASSED_TO_FUNCTION_VALUE: &str = "a function passed as a value doesn't get a set's elements: pass it `.keys()`, a list of them";
+
+    /// This error with a note at `span` saying `note`.
+    pub(crate) fn with_note(mut self, span: Span, note: &str) -> Self {
+        self.notes.push((span, note.to_string()));
         self
     }
 
@@ -249,16 +294,120 @@ impl AnalysisError {
         }
     }
 
-    pub(crate) fn values_share_no_type(unshared: &Unshared) -> Self {
-        Self::new(
-            format!(
-                "values of different types: {} and {} share no type",
-                unshared.first, unshared.second
+    /// A value of type `found` assigned to the variable `name`, which holds
+    /// values of type `expected`, as in `let x = 0; x = "a"`: the error is
+    /// at the value, with a note where `name` is declared, which decided
+    /// its type.
+    pub(crate) fn assigned_to_variable(
+        name: &str,
+        found: &StaticType,
+        expected: &StaticType,
+        span: Span,
+        declared_at: Option<Span>,
+    ) -> Self {
+        let error = Self {
+            text: format!(
+                "can't assign {} to `{name}`, which holds {}",
+                with_article(found),
+                with_article(expected)
             ),
-            unshared.span,
-        )
-        .with_help(
-            "Give them one type, as with `String(n)` for a number among strings, or, as values of different types are an `Any`, which has to be said, annotate it, as in `let x: Any = …`, `-> Any` or `[Any]`",
+            label: Some(format!("this is {}", with_article(found))),
+            ..Self::mismatched_types(found, expected, span)
+        };
+        match declared_at {
+            Some(declared_at) => error.with_note(
+                declared_at,
+                &format!("`{name}` is declared as {} here", with_article(expected)),
+            ),
+            None => error,
+        }
+    }
+
+    /// A value of type `found` that a function returns, where it's
+    /// annotated at `annotation` to return values of type `expected`, as in
+    /// `fn f() -> Int { "a" }`: the error is at the value, with a note at
+    /// the annotation. `function` is the function's name, if it has one.
+    pub(crate) fn returned_from_function(
+        function: Option<&str>,
+        found: &StaticType,
+        expected: &StaticType,
+        span: Span,
+        annotation: Span,
+    ) -> Self {
+        let (text, note) = match function {
+            Some(name) => (
+                format!(
+                    "can't return {} from `{name}`, which returns {}",
+                    with_article(found),
+                    with_article(expected)
+                ),
+                format!(
+                    "`{name}` is declared to return {} here",
+                    with_article(expected)
+                ),
+            ),
+            None => (
+                format!(
+                    "can't return {} from a function that returns {}",
+                    with_article(found),
+                    with_article(expected)
+                ),
+                format!(
+                    "the function is declared to return {} here",
+                    with_article(expected)
+                ),
+            ),
+        };
+        Self {
+            text,
+            label: Some(format!("this is {}", with_article(found))),
+            ..Self::mismatched_types(found, expected, span)
+        }
+        .with_note(annotation, &note)
+    }
+
+    /// Two values that have to be of one type and aren't, as the elements
+    /// of `[1, "a"]` or the branches of `if c { 1 } else { "a" }`, with a
+    /// label at each.
+    pub(crate) fn values_share_no_type(unshared: &Unshared) -> Self {
+        let Unshared {
+            first: (first, first_span),
+            second: (second, second_span),
+            span,
+            ..
+        } = unshared;
+        let text = format!("values of different types: {first} and {second}");
+        let error = if first_span == second_span {
+            Self::new(text, *span)
+        } else {
+            Self {
+                label: Some(format!("this is {}", with_article(second))),
+                ..Self::new(text, *second_span)
+            }
+            .with_note(*first_span, &format!("this is {}", with_article(first)))
+        };
+        let convert = match (first, second) {
+            (StaticType::Int, StaticType::Float) | (StaticType::Float, StaticType::Int) => {
+                Some("float(x)")
+            }
+            (StaticType::String, _) | (_, StaticType::String) => Some("string(x)"),
+            _ => None,
+        };
+        let same = match convert {
+            Some(convert) => format!("Convert one so both have the same type, as with `{convert}`"),
+            None => "Give both the same type".to_string(),
+        };
+        error.with_help(format!(
+            "{same}. To keep both types, declare the type `Any` where they meet: `let x: Any = …`, `-> Any` or `[Any]`"
+        ))
+    }
+
+    /// A set where a function iterates it, as one `flat_map`'s function
+    /// returns: only a loop, or a function given the set as an argument,
+    /// goes over its elements.
+    pub(crate) fn set_not_iterated_here(span: Span) -> Self {
+        Self::new("a set can't be used as a sequence here", span).with_help(
+            "only a `for` loop, or a call that passes the set itself, as in `s.sum()`, goes over its elements; `.keys()` gives them as a list",
         )
     }
 
@@ -670,11 +819,36 @@ impl AnalysisError {
         )
     }
 
+    /// A call of the callee at `span`, which isn't a function, as `0` in
+    /// `f(0 (a, b))`, which is missing a `,`.
     pub(crate) fn not_callable(typ: &StaticType, span: Span) -> Self {
+        let help = if *typ == StaticType::Any {
+            cast_out_of_any("fn(Int) -> Int")
+        } else {
+            "Parentheses after a value call it. Is a `,` or an operator missing before the `(`?"
+                .to_string()
+        };
         Self {
-            help_text: (*typ == StaticType::Any).then(|| cast_out_of_any("fn(Int) -> Int")),
-            ..Self::new(format!("Unable to invoke {typ} as a function."), span)
+            label: Some(format!("this is {}", with_article(typ))),
+            ..Self::new(
+                format!("{typ} isn't a function, so it can't be called"),
+                span,
+            )
         }
+        .with_help(help)
+    }
+}
+
+/// `typ` with `a` or `an` before it, as in `an Int` or `a [String]`, but
+/// for `()`, which takes none.
+fn with_article(typ: &StaticType) -> String {
+    let typ = typ.to_string();
+    if typ == "()" {
+        typ
+    } else if typ.starts_with(['A', 'E', 'I', 'O', 'U']) {
+        format!("an {typ}")
+    } else {
+        format!("a {typ}")
     }
 }
 

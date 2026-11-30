@@ -1,5 +1,5 @@
 // A value of type `Any` doesn't go where an Int is expected without a cast.
-// expect-error: mismatched types: found Any but expected Int
+// expect-error: can't assign an Any to `n`, which holds an Int
 let a: Any = "five";
 let n: Int = a;
 print(n);

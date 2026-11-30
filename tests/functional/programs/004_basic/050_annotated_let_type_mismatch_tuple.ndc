@@ -1,2 +1,2 @@
-// expect-error: mismatched types: found (Int, Int) but expected (String, String)
+// expect-error: can't assign a (Int, Int) to `x`, which holds a (String, String)
 let x: (String, String) = (1, 2);

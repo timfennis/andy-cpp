@@ -44,6 +44,36 @@ pub(super) enum CallSite {
     OpAssignment(NodeId),
 }
 
+impl CallSite {
+    /// The node the site's pick is keyed by.
+    pub(super) fn node(self) -> NodeId {
+        match self {
+            Self::Call(id)
+            | Self::Getter(id)
+            | Self::Setter(id)
+            | Self::FieldSetter(id)
+            | Self::OpAssignment(id) => id,
+        }
+    }
+}
+
+/// Where a sequence is iterated, which says what iterating over a set there
+/// does: the compiler gives a loop, or a native that takes any kind of
+/// sequence, the set's keys.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Iterated {
+    /// The sequence of a `for` loop or a comprehension.
+    Loop(NodeId),
+    /// The argument at this position of the call at the site, passed for an
+    /// `Iterable<T>`.
+    Argument(CallSite, usize),
+    /// What a function returns where an `Iterable<T>` is expected, as
+    /// `flat_map`'s function does, or an argument of a call of a function
+    /// value: there's no place for the compiler to take a set's keys, so a
+    /// set isn't taken there.
+    Elsewhere,
+}
+
 /// Something that waits until the types it depends on are known.
 #[derive(Debug, Clone)]
 pub(super) enum Constraint {
@@ -57,6 +87,7 @@ pub(super) enum Constraint {
         sequence: StaticType,
         element: StaticType,
         span: Span,
+        iterated: Iterated,
     },
     /// `let (a, b) = v`: what each name gets from `value`.
     Unpack {
@@ -75,10 +106,12 @@ pub(super) enum Constraint {
     /// wholly unknown: the branches' types and then the result's. If an
     /// `Any` was expected of the `if` in a generic function's body before
     /// that, a copy of it for a call is told so by `expects_any`: see
-    /// [`crate::types::TypeVars::mark_join`].
+    /// [`crate::types::TypeVars::mark_join`]. With where each branch is,
+    /// and where the `if` is.
     Join {
         types: [StaticType; 3],
         expects_any: bool,
+        branches: [Span; 2],
         span: Span,
     },
 }
@@ -138,10 +171,12 @@ impl Constraint {
                 sequence,
                 element,
                 span,
+                iterated,
             } => Self::Iterate {
                 sequence: replace(sequence),
                 element: replace(element),
                 span: *span,
+                iterated: *iterated,
             },
             Self::Unpack { value, parts, span } => Self::Unpack {
                 value: replace(value),
@@ -160,10 +195,12 @@ impl Constraint {
             Self::Join {
                 types,
                 expects_any,
+                branches,
                 span,
             } => Self::Join {
                 types: types.clone().map(|typ| replace(&typ)),
                 expects_any: *expects_any,
+                branches: *branches,
                 span: *span,
             },
         }
@@ -370,35 +407,100 @@ impl Analyser {
         // `1 + 1` are Floats in `if c { 2.5 } else { -1 }`.
         if let Some(literal) = self.literal_arithmetic(&call) {
             self.vars.unify(&result, &literal);
+        } else if let Some(returned) = self.returned_by_every_overload(&call) {
+            self.vars.unify(&result, &returned);
         }
         self.wait(Constraint::Call(call));
         result
     }
 
-    /// What iterating over a value of type `sequence` gives, which waits
-    /// until the kind of sequence is known.
-    pub(super) fn constrain_iteration(&mut self, sequence: StaticType, span: Span) -> StaticType {
+    /// What a call that waits for its overload returns whichever it picks:
+    /// the type every function it can name returns, when that's one type
+    /// known now. `int(x)` is an Int before `x`'s type picks the overload,
+    /// as every `int` returns an Int. An operator may apply to each element
+    /// of a tuple, and `[]` on a tuple or an `Any` picks no overload, so
+    /// neither counts.
+    fn returned_by_every_overload(&self, call: &CallConstraint) -> Option<StaticType> {
+        if !matches!(call.site, CallSite::Call(_))
+            || call.kind == CallKind::Operator
+            || call.name == "[]"
+        {
+            return None;
+        }
+        let mut returned = None;
+        for symbol in self.overloads().reachable_symbols(&call.candidates) {
+            let StaticType::Function { return_type, .. } =
+                self.vars.resolve(self.types.get_type(symbol))
+            else {
+                return None;
+            };
+            if return_type.contains(&|typ| {
+                matches!(
+                    typ,
+                    StaticType::Var(_)
+                        | StaticType::Generic(_)
+                        | StaticType::Unknown
+                        | StaticType::Error
+                )
+            }) || returned.is_some_and(|returned| returned != *return_type)
+            {
+                return None;
+            }
+            returned = Some(*return_type);
+        }
+        returned
+    }
+
+    /// What iterating over a value of type `sequence` where `iterated` says
+    /// gives, which waits until the kind of sequence is known.
+    pub(super) fn constrain_iteration(
+        &mut self,
+        sequence: StaticType,
+        span: Span,
+        iterated: Iterated,
+    ) -> StaticType {
         if self.vars.waits_to_iterate(&sequence) {
             let element = self.vars.fresh();
             self.wait(Constraint::Iterate {
                 sequence,
                 element: element.clone(),
                 span,
+                iterated,
             });
             return element;
         }
-        self.iteration_gives(&sequence, span)
+        self.iteration_gives(&sequence, span, iterated)
     }
 
-    /// What iterating over a value of the known type `sequence` gives,
-    /// reporting a value that doesn't iterate, like `true`.
-    fn iteration_gives(&mut self, sequence: &StaticType, span: Span) -> StaticType {
-        if self.vars.resolve(sequence) == StaticType::Any {
+    /// What iterating over a value of the known type `sequence` where
+    /// `iterated` says gives, reporting a value that doesn't iterate, like
+    /// `true`. A set iterates as its keys, which the compiler takes where
+    /// it's iterated.
+    fn iteration_gives(
+        &mut self,
+        sequence: &StaticType,
+        span: Span,
+        iterated: Iterated,
+    ) -> StaticType {
+        let resolved = self.vars.resolve(sequence);
+        if resolved == StaticType::Any {
             let error = AnalysisError::not_iterable(&StaticType::Any, span);
             self.emit(error);
             return StaticType::Error;
         }
         if let Some(element) = self.vars.element_type(sequence) {
+            if resolved.is_set() {
+                match iterated {
+                    Iterated::Loop(node) => self.record_iterated_set(node),
+                    Iterated::Argument(site, position) => {
+                        self.record_set_arguments(site, &[position]);
+                    }
+                    Iterated::Elsewhere => {
+                        self.emit(AnalysisError::set_not_iterated_here(span));
+                        return StaticType::Error;
+                    }
+                }
+            }
             return element;
         }
         let error = AnalysisError::not_iterable(&self.vars.shown(sequence), span);
@@ -479,8 +581,15 @@ impl Analyser {
     /// one is expected, and an error where not.
     /// A branch nothing is known about yet waits, so a lambda's parameter
     /// isn't fixed by the branch next to it: in `fn(x) => if c { x } else
-    /// { 0 }`, `x` can still be a `String`.
-    pub(super) fn join(&mut self, a: &StaticType, b: &StaticType, span: Span) -> StaticType {
+    /// { 0 }`, `x` can still be a `String`. `branches` are where `a` and `b`
+    /// are, and `span` where the `if` is.
+    pub(super) fn join(
+        &mut self,
+        a: &StaticType,
+        b: &StaticType,
+        branches: [Span; 2],
+        span: Span,
+    ) -> StaticType {
         let (a, b) = (self.vars.resolve(a), self.vars.resolve(b));
         match (&a, &b) {
             (StaticType::Never, _) => b,
@@ -491,21 +600,28 @@ impl Analyser {
                 self.wait(Constraint::Join {
                     types: [a, b, result.clone()],
                     expects_any: false,
+                    branches,
                     span,
                 });
                 result
             }
-            _ => self.join_known(&a, &b, span),
+            _ => self.join_known(&a, &b, branches, span),
         }
     }
 
     /// [`Self::join`] of two types that aren't wholly unknown: the type
     /// they are once made the same, or a literal's type holding both.
-    fn join_known(&mut self, a: &StaticType, b: &StaticType, span: Span) -> StaticType {
+    fn join_known(
+        &mut self,
+        a: &StaticType,
+        b: &StaticType,
+        [a_span, b_span]: [Span; 2],
+        span: Span,
+    ) -> StaticType {
         if self.vars.attempt(|vars| vars.unify(a, b)) {
             return self.vars.resolve(a);
         }
-        self.fresh_holding(vec![(a.clone(), span), (b.clone(), span)], span)
+        self.fresh_holding(vec![(a.clone(), a_span), (b.clone(), b_span)], span)
     }
 
     /// Commits `call` to `picked` while its arguments still have unknown
@@ -1124,7 +1240,7 @@ impl Analyser {
                     // that doesn't fit. The write fails the same way and
                     // isn't reported again.
                     CallSite::Getter(id) if !self.accepts_write(&result, &typ) => {
-                        self.emit_rejected_write(&typ, &result, call.span, false);
+                        self.emit_rejected_write(&typ, &result, call.span, None);
                         self.failed_reads.insert(id);
                     }
                     CallSite::Getter(_) => {}
@@ -1139,13 +1255,14 @@ impl Analyser {
                 sequence,
                 element,
                 span,
+                iterated,
             } => {
                 let sequence = self.vars.resolve(sequence);
                 if self.vars.waits_to_iterate(&sequence) {
                     return false;
                 }
-                let (element, span) = (element.clone(), *span);
-                let found = self.iteration_gives(&sequence, span);
+                let (element, span, iterated) = (element.clone(), *span, *iterated);
+                let found = self.iteration_gives(&sequence, span, iterated);
                 self.check_write(&element, &found, span);
                 true
             }
@@ -1178,6 +1295,7 @@ impl Analyser {
             }
             Constraint::Join {
                 types: [a, b, result],
+                branches,
                 span,
                 ..
             } => {
@@ -1204,7 +1322,7 @@ impl Analyser {
                 }
                 let joined = match (&a, &b) {
                     (StaticType::Never, other) | (other, StaticType::Never) => other.clone(),
-                    _ => self.join_known(&a, &b, *span),
+                    _ => self.join_known(&a, &b, *branches, *span),
                 };
                 // Branches that share no type are an `Any` where one was
                 // expected of the `if` while they weren't known.
@@ -1643,7 +1761,7 @@ impl Analyser {
     /// Whether `call` is an arithmetic operator or a comparison, whose
     /// operands are numbers of one type.
     fn is_number_operator(call: &CallConstraint) -> bool {
-        matches!(call.kind, CallKind::Operator | CallKind::Comparison)
+        matches!(call.kind, CallKind::Operator | CallKind::Whole)
             && match call.arguments.len() {
                 1 => call.name == "-",
                 2 => matches!(
@@ -1784,7 +1902,7 @@ impl Analyser {
             [only]
                 if (!self.operand_could_be_a_tuple(kind, arguments)
                     || self.takes_whole_tuples(only, type_arguments, arguments))
-                    && self.iterables_known(only, arguments)
+                    && self.shapes_known(only, arguments)
                     && !(literals
                         && self.fits_once_any(
                             &reachable,
@@ -1840,7 +1958,7 @@ impl Analyser {
             })
             .find(|group| !group.is_empty())?;
         let narrowest = self.most_specific(&nearest)?;
-        if !self.iterables_known(narrowest, arguments) {
+        if !self.shapes_known(narrowest, arguments) {
             return None;
         }
         // What isn't known yet of the overload itself, such as the parameter
@@ -1877,11 +1995,14 @@ impl Analyser {
         free.then_some(narrowest)
     }
 
-    /// Whether `symbol`'s `Iterable` parameters are given arguments whose
-    /// kind of sequence is known. An `Iterable<T>` parameter takes any kind
-    /// of sequence, so it can't tell what an argument nothing is known about
-    /// is, and the call waits for it as `for x in xs` does.
-    fn iterables_known(&self, symbol: SymbolId, arguments: &[StaticType]) -> bool {
+    /// Whether `symbol`'s parameters that take arguments of many shapes are
+    /// given arguments whose shape is known. An `Iterable<T>` parameter
+    /// takes any kind of sequence, so it can't tell what an argument nothing
+    /// is known about is, and the call waits for it as `for x in xs` does.
+    /// A tuple with another spread into it, as `(..A)` in `len`'s
+    /// signature, takes tuples of any length, so the call waits for its
+    /// argument to be a tuple, as it would if each length had an overload.
+    fn shapes_known(&self, symbol: SymbolId, arguments: &[StaticType]) -> bool {
         self.overloads()
             .parameters_of(symbol)
             .is_some_and(|parameters| {
@@ -1890,9 +2011,40 @@ impl Analyser {
                     .zip(arguments)
                     .all(|(parameter, argument)| match parameter {
                         StaticType::Iterable(_) => !self.vars.waits_to_iterate(argument),
-                        _ => true,
+                        _ => self.lengths_known(parameter, argument),
                     })
             })
+    }
+
+    /// Whether `argument` is, at each tuple of `parameter` with another
+    /// spread into it, a tuple: see [`Self::shapes_known`].
+    fn lengths_known(&self, parameter: &StaticType, argument: &StaticType) -> bool {
+        if !parameter.contains(&|part| matches!(part, StaticType::Spread(_))) {
+            return true;
+        }
+        match (parameter, self.vars.resolve(argument)) {
+            (_, StaticType::Var(_)) => false,
+            (StaticType::Tuple(parameters), StaticType::Tuple(arguments)) => {
+                match StaticType::split_spread(parameters) {
+                    Some((prefix, _, suffix)) => {
+                        arguments.len() >= prefix.len() + suffix.len()
+                            && prefix
+                                .iter()
+                                .zip(&arguments)
+                                .chain(suffix.iter().rev().zip(arguments.iter().rev()))
+                                .all(|(parameter, argument)| {
+                                    self.lengths_known(parameter, argument)
+                                })
+                    }
+                    None => parameters
+                        .iter()
+                        .zip(&arguments)
+                        .all(|(parameter, argument)| self.lengths_known(parameter, argument)),
+                }
+            }
+            // Spread deeper in, as in `[(A, ..R)]`: everything has to be known.
+            (_, argument) => !self.vars.has_unknowns(&argument),
+        }
     }
 
     /// `arguments` with each literal among them whose values share no type
@@ -2072,7 +2224,7 @@ impl Analyser {
             return StaticType::Error;
         }
         // `a op= b` with no operator that takes the operands calls an in-place
-        // overload if one does, as a set has `-=` but no `-`, which keeps `a`.
+        // overload if one does, which keeps `a`.
         if matches!(binding, Binding::None)
             && let CallSite::OpAssignment(id) = call.site
         {
@@ -2256,11 +2408,17 @@ impl Analyser {
     /// instance its types need; a call of a value, with no `site`, calls
     /// whatever function the value is.
     pub(super) fn flush_copies(&mut self, site: Option<CallSite>, call: Span) {
-        match site {
-            Some(site) => self.record_uses(site, false, call),
-            None => self.pending.uses.clear(),
+        let sets = std::mem::take(&mut self.pending.set_arguments);
+        if let Some(site) = site {
+            self.record_set_arguments(site, &sets);
+            self.record_uses(site, false, call);
+        } else {
+            if !sets.is_empty() {
+                self.emit(AnalysisError::set_not_iterated_here(call));
+            }
+            self.pending.uses.clear();
         }
-        self.add_copies(call);
+        self.add_copies(call, site);
     }
 
     /// Adds the constraints [`Self::instantiate_function`] copied for the
@@ -2286,17 +2444,23 @@ impl Analyser {
             self.vars.fall_back_as_errors(&StaticType::Var(var));
         }
         self.record_uses(CallSite::Call(id), true, span);
-        self.add_copies(span);
+        self.pending.set_arguments.clear();
+        self.add_copies(span, None);
     }
 
     /// Adds the constraints [`Self::instantiate_function`] copied for a
     /// call or function value at `call`, and solves the ones it can.
-    fn add_copies(&mut self, call: Span) {
-        for (sequence, element) in std::mem::take(&mut self.pending.iterations) {
+    fn add_copies(&mut self, call: Span, site: Option<CallSite>) {
+        for (sequence, element, position) in std::mem::take(&mut self.pending.iterations) {
+            let iterated = match (site, position) {
+                (Some(site), Some(position)) => Iterated::Argument(site, position),
+                _ => Iterated::Elsewhere,
+            };
             self.wait(Constraint::Iterate {
                 sequence,
                 element,
                 span: call,
+                iterated,
             });
         }
         let copies = std::mem::take(&mut self.pending.copies);
@@ -2350,7 +2514,54 @@ impl Analyser {
         }
         let iterations = self.iterations_waited_for(parameters, arguments);
         self.pending.iterations.extend(iterations);
+        let sets = self.sets_passed_as_sequences(parameters, arguments);
+        self.pending.set_arguments.extend(sets);
         Some(self.vars.resolve(return_type))
+    }
+
+    /// The positions of the arguments that are sets passed for an
+    /// `Iterable<T>`, which get the set's keys.
+    fn sets_passed_as_sequences(
+        &self,
+        parameters: &[StaticType],
+        arguments: &[StaticType],
+    ) -> Vec<usize> {
+        parameters
+            .iter()
+            .zip(arguments)
+            .enumerate()
+            .filter(|(_, (parameter, argument))| {
+                matches!(self.vars.resolve(parameter), StaticType::Iterable(_))
+                    && self.vars.resolve(argument).is_set()
+            })
+            .map(|(position, _)| position)
+            .collect()
+    }
+
+    /// Records that the sequence of the loop at `node` is a set, whose keys
+    /// the loop goes over.
+    fn record_iterated_set(&mut self, node: NodeId) {
+        if self.copied_through.is_none() {
+            self.pick_tables(self.recording).iterated_sets.insert(node);
+        }
+    }
+
+    /// Records that the arguments at `positions` of the call at `site` are
+    /// sets passed for an `Iterable<T>`, whose keys the callee gets.
+    fn record_set_arguments(&mut self, site: CallSite, positions: &[usize]) {
+        if positions.is_empty() || self.copied_through.is_some() {
+            return;
+        }
+        let recorded = self
+            .pick_tables(self.recording)
+            .set_arguments
+            .entry(site.node())
+            .or_default();
+        for &position in positions {
+            if !recorded.contains(&position) {
+                recorded.push(position);
+            }
+        }
     }
 
     /// Each argument nothing is known about yet that was passed for an
@@ -2363,14 +2574,17 @@ impl Analyser {
         &self,
         parameters: &[StaticType],
         arguments: &[StaticType],
-    ) -> Vec<(StaticType, StaticType)> {
+    ) -> Vec<(StaticType, StaticType, Option<usize>)> {
         parameters
             .iter()
             .zip(arguments)
-            .filter_map(|(parameter, argument)| {
-                let (element, sequence) =
+            .enumerate()
+            .filter_map(|(position, (parameter, argument))| {
+                let (element, sequence, position) =
                     match (self.vars.resolve(parameter), self.vars.resolve(argument)) {
-                        (StaticType::Iterable(element), sequence) => (*element, sequence),
+                        (StaticType::Iterable(element), sequence) => {
+                            (*element, sequence, Some(position))
+                        }
                         (
                             StaticType::Function { return_type, .. },
                             StaticType::Function {
@@ -2378,7 +2592,7 @@ impl Analyser {
                                 ..
                             },
                         ) => match *return_type {
-                            StaticType::Iterable(element) => (*element, *returns),
+                            StaticType::Iterable(element) => (*element, *returns, None),
                             _ => return None,
                         },
                         _ => return None,
@@ -2386,11 +2600,14 @@ impl Analyser {
                 match sequence {
                     // A literal whose type isn't known yet either, as the
                     // element of `[1][0]` is, waits like any other value.
-                    StaticType::Var(_) => Some((sequence, element)),
+                    StaticType::Var(_) => Some((sequence, element, position)),
                     // So does a tuple whose elements aren't known yet, as
-                    // `(x, x)` in `[0].flat_map(fn(_) => (x, x))`.
-                    StaticType::Tuple(_) if self.vars.waits_to_iterate(&sequence) => {
-                        Some((sequence, element))
+                    // `(x, x)` in `[0].flat_map(fn(_) => (x, x))`, and a map
+                    // whose values aren't, which may be a set.
+                    StaticType::Tuple(_) | StaticType::Map { .. }
+                        if self.vars.waits_to_iterate(&sequence) =>
+                    {
+                        Some((sequence, element, position))
                     }
                     _ => None,
                 }
@@ -2762,6 +2979,17 @@ impl Analyser {
                 }
                 _ => AnalysisError::function_not_found(&call.name, arguments, call.span),
             },
+        };
+        // A function that returns a set doesn't give a sequence to what goes
+        // over what it returns, as `flat_map` does, which looks wrong when
+        // the set doesn't say why.
+        let returns_set = arguments.iter().any(|argument| {
+            matches!(argument, StaticType::Function { return_type, .. } if return_type.is_set())
+        });
+        let error = if returns_set {
+            error.with_note(call.span, AnalysisError::SET_RETURNED_AS_SEQUENCE)
+        } else {
+            error
         };
         self.emit(error);
     }

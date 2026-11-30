@@ -6,25 +6,26 @@ use std::borrow::Cow;
 
 /// Whether a call site can fall back to element-wise tuple broadcast when no
 /// scalar overload matches the argument types directly. Operator syntax
-/// (`a + b`, `-x`, `op=`) is an `Operator`, but for a comparison, and
-/// everything else (`f(x)`, dot calls, indexing) is `Regular`.
+/// (`a + b`, `-x`, `op=`) is an `Operator`, but for one that takes whole
+/// values, and everything else (`f(x)`, dot calls, indexing) is `Regular`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallKind {
     Regular,
     Operator,
-    /// A comparison, `<`, `<=`, `>`, `>=`, `<=>` or `>=<`, which compares
-    /// whole values and never applies to each element of a tuple: two tuples
-    /// no overload compares, as tuples of two kinds of number, are a type
-    /// error, not a tuple of what each pair of elements gives.
-    Comparison,
+    /// An operator that takes tuples whole and never applies to each of
+    /// their elements: a comparison, `<`, `<=`, `>`, `>=`, `<=>` or `>=<`,
+    /// and `++`, which concatenates tuples. Two tuples no overload compares,
+    /// as tuples of two kinds of number, are a type error, not a tuple of
+    /// what each pair of elements gives, and so is `("a", "b") ++ "c"`.
+    Whole,
 }
 
 impl CallKind {
     /// The kind of a call written with the operator `name`.
     #[must_use]
     pub fn of_operator(name: &str) -> Self {
-        if matches!(name, "<" | "<=" | ">" | ">=" | "<=>" | ">=<") {
-            Self::Comparison
+        if matches!(name, "<" | "<=" | ">" | ">=" | "<=>" | ">=<" | "++") {
+            Self::Whole
         } else {
             Self::Operator
         }
@@ -245,13 +246,23 @@ impl<'a> Overloads<'a> {
     ///
     /// A type parameter such as `T` in `first<T>([T]) -> T` is `Any`
     /// here: only a call that commits to the overload knows what it stands
-    /// for.
+    /// for. So is a tuple with one spread into it, as `(..A, ..B)`, which
+    /// could be of any length.
     pub(crate) fn scalar_return_type(self, symbol: SymbolId) -> StaticType {
         match self.type_of(symbol).as_ref() {
-            StaticType::Function { return_type, .. } => self
-                .vars
-                .resolve(return_type)
-                .replace(&|part| matches!(part, StaticType::Generic(_)).then_some(StaticType::Any)),
+            StaticType::Function { return_type, .. } => {
+                self.vars.resolve(return_type).replace(&|part| match part {
+                    StaticType::Generic(_) => Some(StaticType::Any),
+                    StaticType::Tuple(elements)
+                        if elements
+                            .iter()
+                            .any(|element| matches!(element, StaticType::Spread(_))) =>
+                    {
+                        Some(StaticType::Any)
+                    }
+                    _ => None,
+                })
+            }
             _ => StaticType::Any,
         }
     }

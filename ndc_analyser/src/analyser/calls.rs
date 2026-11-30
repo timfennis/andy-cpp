@@ -113,6 +113,13 @@ impl Analyser {
     ) -> StaticType {
         // `xs.len` is the call `len(xs)`, among functions only.
         let receiver_type = self.analyse_expr(receiver);
+        if self
+            .resolver
+            .getter_candidates(id)
+            .is_some_and(Candidates::is_empty)
+        {
+            return self.skip_failed_callee(&[receiver_type]);
+        }
         self.constrain_call(
             CallSite::Getter(id),
             vec![receiver_type],
@@ -120,6 +127,18 @@ impl Analyser {
             member,
             member_span,
         )
+    }
+
+    /// Skips a call of a value whose check failed, or of a name nothing
+    /// declares, as that was reported where it failed: it settles what only
+    /// the call could have said about its arguments as failed too, and gives
+    /// a value whose check failed.
+    fn skip_failed_callee(&mut self, arguments: &[StaticType]) -> StaticType {
+        for argument in arguments {
+            self.vars
+                .settle_unknowns_but_literals(argument, &StaticType::Error);
+        }
+        StaticType::Error
     }
 
     /// Resolves a call (regular or operator-form) and returns its result type.
@@ -178,13 +197,7 @@ impl Analyser {
                 }
                 callee @ StaticType::Var(_) => self.call_unknown_function(&callee, arguments),
                 // The callee's check failed, which was reported there.
-                StaticType::Error => {
-                    for argument in &arguments {
-                        self.vars
-                            .settle_unknowns_but_literals(argument, &StaticType::Error);
-                    }
-                    StaticType::Error
-                }
+                StaticType::Error => self.skip_failed_callee(&arguments),
                 // Nothing tells what the callee does with its arguments.
                 callee if callee.could_be_callable() => {
                     for argument in &arguments {
@@ -196,11 +209,22 @@ impl Analyser {
                     }
                 }
                 other => {
-                    self.emit(AnalysisError::not_callable(&self.vars.shown(&other), span));
+                    self.emit(AnalysisError::not_callable(
+                        &self.vars.shown(&other),
+                        function.span,
+                    ));
                     StaticType::Error
                 }
             };
         };
+
+        if self.resolver.reference_candidates(function.id).is_empty() {
+            let arguments = arguments
+                .iter()
+                .map(|argument| self.analyse_expr(argument))
+                .collect::<Vec<_>>();
+            return self.skip_failed_callee(&arguments);
+        }
 
         // A named callee declares nothing, so its overload can be picked after
         // the arguments' types are known.

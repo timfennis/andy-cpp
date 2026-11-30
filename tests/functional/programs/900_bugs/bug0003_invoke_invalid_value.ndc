@@ -1,2 +1,2 @@
-// expect-error: Unable to invoke Int as a function.
+// expect-error: Int isn't a function, so it can't be called
 5();

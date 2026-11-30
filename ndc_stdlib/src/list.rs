@@ -186,12 +186,6 @@ mod inner {
         list.clear();
     }
 
-    /// Returns `true` if the list contains no elements
-    #[function(signature = "<T>([T]) -> Bool")]
-    pub fn is_empty(list: &[Value]) -> bool {
-        list.is_empty()
-    }
-
     /// Splits the collection into two at the given index.
     #[function(signature = "<T>([T], Int) -> [T]")]
     pub fn split_off(list: &mut Vec<Value>, index: usize) -> anyhow::Result<Value> {
@@ -207,34 +201,6 @@ mod inner {
     #[function(signature = "<T>([T], Int)")]
     pub fn truncate(list: &mut Vec<Value>, len: usize) {
         list.truncate(len);
-    }
-
-    /// Returns a copy of the first element of the list or results in an error if the list is empty.
-    #[function(signature = "<T>([T]) -> T")]
-    pub fn first(list: &[Value]) -> anyhow::Result<Value> {
-        list.first()
-            .cloned()
-            .ok_or_else(|| anyhow!("collection is empty"))
-    }
-
-    /// Returns a copy of the first element, or `None` if the list is empty.
-    #[function(name = "first?", signature = "<T>([T]) -> Option<T>")]
-    pub fn maybe_first(list: &[Value]) -> Value {
-        Value::option(list.first().cloned())
-    }
-
-    /// Returns a copy of the last element of the list or results in an error if the list is empty.
-    #[function(signature = "<T>([T]) -> T")]
-    pub fn last(list: &[Value]) -> anyhow::Result<Value> {
-        list.last()
-            .cloned()
-            .ok_or_else(|| anyhow!("the list is empty"))
-    }
-
-    /// Returns a copy of the last element, or `None` if the list is empty.
-    #[function(name = "last?", signature = "<T>([T]) -> Option<T>")]
-    pub fn maybe_last(list: &[Value]) -> Value {
-        Value::option(list.last().cloned())
     }
 
     /// Returns the Cartesian product of two lists as a list of tuples.

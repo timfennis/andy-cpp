@@ -87,7 +87,8 @@ fn into_diagnostics(err: InterpreterError) -> Vec<Diagnostic<SourceId>> {
             .map(|cause| {
                 let span = cause.span();
                 let mut labels = vec![
-                    Label::primary(span.source_id(), span.range()).with_message("related to this"),
+                    Label::primary(span.source_id(), span.range())
+                        .with_message(cause.label().unwrap_or("related to this")),
                 ];
                 labels.extend(cause.notes().iter().map(|(span, note)| {
                     Label::secondary(span.source_id(), span.range()).with_message(note)
@@ -122,6 +123,9 @@ fn into_diagnostics(err: InterpreterError) -> Vec<Diagnostic<SourceId>> {
                 d = d.with_labels(vec![
                     Label::primary(span.source_id(), span.range()).with_message("related to this"),
                 ]);
+            }
+            if let Some(help) = err.help {
+                d = d.with_notes(vec![help.0.to_owned()]);
             }
             vec![d]
         }

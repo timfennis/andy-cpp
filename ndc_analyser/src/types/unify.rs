@@ -103,10 +103,9 @@ impl TypeVars {
             | (StaticType::Lazy(x), StaticType::Lazy(y))
             | (StaticType::MinHeap(x), StaticType::MinHeap(y))
             | (StaticType::MaxHeap(x), StaticType::MaxHeap(y))
-            | (StaticType::Deque(x), StaticType::Deque(y)) => self.unify(x, y),
-            (StaticType::Tuple(xs), StaticType::Tuple(ys)) => {
-                xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.unify(x, y))
-            }
+            | (StaticType::Deque(x), StaticType::Deque(y))
+            | (StaticType::Spread(x), StaticType::Spread(y)) => self.unify(x, y),
+            (StaticType::Tuple(xs), StaticType::Tuple(ys)) => self.unify_tuples(xs, ys),
             (StaticType::Map { key: k1, value: v1 }, StaticType::Map { key: k2, value: v2 }) => {
                 let keys = self.unify(k1, k2);
                 let values = self.unify(v1, v2);
@@ -134,6 +133,58 @@ impl TypeVars {
             }
             _ => a == b,
         }
+    }
+
+    /// Makes two tuples the same, as [`Self::unify`]. A tuple with another
+    /// one spread into it, as `(A, ..R)` from `first`'s signature, is
+    /// the same as one with at least the elements around it: `R` is the
+    /// tuple of the elements in its place, so `(?A, ..?R)` and
+    /// `(Int, String, Bool)` are the same once `?A` is an Int and `?R` a
+    /// `(String, Bool)`. Where two tuples are spread into one, as in
+    /// `(..A, ..B)`, or both have one, which elements are whose isn't said,
+    /// so they're the same only element by element.
+    fn unify_tuples(&mut self, xs: &[StaticType], ys: &[StaticType]) -> bool {
+        let (xs, ys) = (self.spliced(xs), self.spliced(ys));
+        let spreads = |elements: &[StaticType]| {
+            elements
+                .iter()
+                .filter(|e| matches!(e, StaticType::Spread(_)))
+                .count()
+        };
+        let (pattern, elements) = match (spreads(&xs), spreads(&ys)) {
+            (1, 0) => (&xs, &ys),
+            (0, 1) => (&ys, &xs),
+            _ => {
+                return xs.len() == ys.len() && xs.iter().zip(&ys).all(|(x, y)| self.unify(x, y));
+            }
+        };
+        let (prefix, spread, suffix) =
+            StaticType::split_spread(pattern).expect("one tuple is spread into it");
+        let Some(middle) = elements.len().checked_sub(prefix.len() + suffix.len()) else {
+            return false;
+        };
+        let (before, rest) = elements.split_at(prefix.len());
+        let (spread_elements, after) = rest.split_at(middle);
+        let prefixes = prefix.iter().zip(before).all(|(x, y)| self.unify(x, y));
+        let suffixes = suffix.iter().zip(after).all(|(x, y)| self.unify(x, y));
+        prefixes && suffixes && self.unify(spread, &StaticType::Tuple(spread_elements.to_vec()))
+    }
+
+    /// `elements` with each tuple spread into them that's known by now in
+    /// its place: `(A, ..?R)` is `(A, String, Bool)` once `?R` is a
+    /// `(String, Bool)`.
+    fn spliced(&self, elements: &[StaticType]) -> Vec<StaticType> {
+        let mut spliced = Vec::with_capacity(elements.len());
+        for element in elements {
+            match element {
+                StaticType::Spread(spread) => match self.shallow(spread) {
+                    StaticType::Tuple(spread) => spliced.extend(self.spliced(&spread)),
+                    _ => spliced.push(element.clone()),
+                },
+                _ => spliced.push(element.clone()),
+            }
+        }
+        spliced
     }
 
     /// The parameters of the function type `typ`, with new variables for
@@ -322,8 +373,11 @@ impl TypeVars {
             (StaticType::Var(var), StaticType::Any) if self.is_literal(*var) => false,
             (StaticType::Iterable(_), StaticType::Var(var)) if !self.is_literal(*var) => true,
             // So does a tuple whose elements aren't known yet: `(x, 1)`
-            // iterates as Ints once `x` is one.
-            (StaticType::Iterable(_), StaticType::Tuple(_)) if self.waits_to_iterate(&argument) => {
+            // iterates as Ints once `x` is one. And so does a map whose
+            // values aren't, which iterates as its keys if it's a set.
+            (StaticType::Iterable(_), StaticType::Tuple(_) | StaticType::Map { .. })
+                if self.waits_to_iterate(&argument) =>
+            {
                 true
             }
             // A literal passed for an `Iterable<T>` is the sequence it holds,
@@ -381,11 +435,13 @@ impl TypeVars {
                     _ => true,
                 };
                 // A function returning an `Iterable<U>` may return any kind of
-                // sequence of `U`s, as `flat_map`'s callback does.
+                // sequence of `U`s, as `flat_map`'s callback does, but a set:
+                // what goes over it can't take its keys.
                 // A function's value goes where an `Any` is expected back,
                 // as any value does.
                 parameters
                     && match self.shallow(p) {
+                        StaticType::Iterable(_) if self.resolve(a).is_set() => false,
                         StaticType::Iterable(_) | StaticType::Any => self.bind_argument(p, a),
                         _ => self.unify(p, a),
                     }
@@ -403,30 +459,48 @@ impl TypeVars {
     /// sequence for an `Iterable<T>`, as `len` takes the lists that
     /// `[[1], [2]].map(len)` passes, or anything for an `Any`, as
     /// `fn show(x: Any)` takes the Strings of `["a"].map(show)`.
+    /// A function given a set as an `Iterable<T>` would go over it as
+    /// (key, `()`) pairs, so a set isn't passed for one, and a map whose
+    /// values aren't known yet is passed as its pairs.
     pub(super) fn passes(&mut self, expected: &StaticType, takes: &StaticType) -> bool {
-        match self.shallow(takes) {
-            StaticType::Iterable(_) | StaticType::Any => self.bind_argument(takes, expected),
+        match (self.shallow(takes), self.resolve(expected)) {
+            (StaticType::Iterable(_), map @ StaticType::Map { .. }) if map.is_set() => false,
+            (StaticType::Iterable(element), StaticType::Map { key, value }) => {
+                let pair = StaticType::Tuple(vec![*key, *value]);
+                self.bind_argument(&element, &pair)
+            }
+            (StaticType::Iterable(_) | StaticType::Any, _) => self.bind_argument(takes, expected),
             _ => self.unify(expected, takes),
         }
     }
 
     /// Whether what iterating over a value of type `typ` gives isn't known
     /// yet: it's not known what `typ` is, or it's a tuple whose elements
-    /// aren't all known.
+    /// aren't all known, or a map whose values aren't, which iterates as its
+    /// keys if it turns out to be a set. A map whose values are of a type
+    /// parameter its function declares is never a set to its function.
     pub(crate) fn waits_to_iterate(&self, typ: &StaticType) -> bool {
         match self.resolve(typ) {
-            // A number never iterates, but a literal holding values is what
-            // they are once they're settled: the values of `%{"a": ["b"]}`.
-            StaticType::Var(var) => {
-                !self.is_literal(var) || self.number_literal_span(var).is_none()
-            }
+            StaticType::Map { value, .. } => match *value {
+                StaticType::Var(var) => !self.is_type_parameter(&value) && self.may_hold_any(var),
+                _ => false,
+            },
+            StaticType::Var(var) => self.may_hold_any(var),
             StaticType::Tuple(elements) => elements.iter().any(|e| self.has_unknowns(e)),
             _ => false,
         }
     }
 
+    /// Whether the unsettled `var` may still become any type: it isn't a
+    /// literal's type, or the literal holds values that are what they are
+    /// once they're settled, as the values of `%{"a": ["b"]}` or the `()`s
+    /// of `%{1: ()}`. A number is never anything else.
+    fn may_hold_any(&self, var: TypeVar) -> bool {
+        !self.is_literal(var) || self.number_literal_span(var).is_none()
+    }
+
     /// Whether `typ` has a part not known yet that isn't a literal's type.
-    pub(super) fn has_unknowns(&self, typ: &StaticType) -> bool {
+    pub(crate) fn has_unknowns(&self, typ: &StaticType) -> bool {
         self.unsettled(typ)
             .into_iter()
             .any(|var| !self.is_literal(var))

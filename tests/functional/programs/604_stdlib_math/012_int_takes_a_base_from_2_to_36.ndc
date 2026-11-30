@@ -1,0 +1,3 @@
+// A base outside 2 to 36 is an error.
+// expect-error: a base is from 2 to 36, not 37
+print(int("1", 37));

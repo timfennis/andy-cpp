@@ -1,4 +1,4 @@
-// expect-error: mismatched types: found Any but expected String
+// expect-error: can't assign an Any to `s`, which holds a String
 let a: Any = "five";
 let n = 0;
 let s = "";

@@ -18,12 +18,12 @@ pub mod value;
 mod vm;
 
 pub use io::{InputSource, OutputSink};
-pub use native_op::{NativeOp, integer_overflow};
+pub use native_op::{AGGREGATES_OF_ANY_SIZE, NativeOp, integer_overflow};
 pub use natives::{NativeSpec, Natives};
 pub use vm::*;
 
 pub use compiler::CompileError;
-pub use error::VmError;
+pub use error::{Help, VmError};
 pub use iterator::ValueIter;
 pub use lazy::{Lazy, LazyCursor, Step};
 pub use value::*;
@@ -38,6 +38,13 @@ mod test {
     #[test]
     fn a_value_is_16_bytes() {
         assert_eq!(size_of::<Value>(), 16)
+    }
+
+    /// Every native returns a `Result` of a value or an error, so a bigger
+    /// error makes the VM's loop run more instructions.
+    #[test]
+    fn an_error_is_56_bytes() {
+        assert_eq!(size_of::<crate::VmError>(), 56)
     }
 
     /// A struct's constructor, getter, and setter must each display

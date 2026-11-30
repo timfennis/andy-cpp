@@ -744,6 +744,32 @@ impl Object {
                 }
                 copy
             }
+            Self::MinHeap(values) => {
+                let copy = Rc::new(Self::MinHeap(RefCell::default()));
+                copies.insert(key, Rc::clone(&copy));
+                let values = values
+                    .borrow()
+                    .iter()
+                    .map(|Reverse(OrdValue(value))| Reverse(OrdValue(value.deep_copy_with(copies))))
+                    .collect();
+                if let Self::MinHeap(target) = copy.as_ref() {
+                    *target.borrow_mut() = values;
+                }
+                copy
+            }
+            Self::MaxHeap(values) => {
+                let copy = Rc::new(Self::MaxHeap(RefCell::default()));
+                copies.insert(key, Rc::clone(&copy));
+                let values = values
+                    .borrow()
+                    .iter()
+                    .map(|OrdValue(value)| OrdValue(value.deep_copy_with(copies)))
+                    .collect();
+                if let Self::MaxHeap(target) = copy.as_ref() {
+                    *target.borrow_mut() = values;
+                }
+                copy
+            }
             Self::Struct { info, fields } => {
                 let copy = Rc::new(Self::Struct {
                     info: Rc::clone(info),
@@ -782,8 +808,6 @@ impl Object {
             Self::String(string) => Rc::new(Self::String(Rc::new(VmString::new(
                 string.borrow().clone(),
             )))),
-            Self::MinHeap(heap) => Rc::new(Self::MinHeap(RefCell::new(heap.borrow().clone()))),
-            Self::MaxHeap(heap) => Rc::new(Self::MaxHeap(RefCell::new(heap.borrow().clone()))),
             Self::Lazy(lazy) => Rc::new(Self::Lazy(
                 lazy.deep_copy_source(|source| source.deep_copy_with(copies)),
             )),

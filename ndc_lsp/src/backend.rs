@@ -15,9 +15,10 @@ use ls_types::notification::{
     Notification as _, PublishDiagnostics,
 };
 use ls_types::request::{
-    Completion, DocumentHighlightRequest, DocumentSymbolRequest, GotoDefinition, HoverRequest,
-    InlayHintRefreshRequest, InlayHintRequest, PrepareRenameRequest, References, Rename,
-    Request as _,
+    Completion, DocumentHighlightRequest, DocumentSymbolRequest, FoldingRangeRequest, Formatting,
+    GotoDefinition, HoverRequest, InlayHintRefreshRequest, InlayHintRequest, PrepareRenameRequest,
+    References, Rename, Request as _, SelectionRangeRequest, SemanticTokensFullRequest,
+    SemanticTokensRefresh, SignatureHelpRequest,
 };
 use ls_types::{
     CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
@@ -28,16 +29,22 @@ use ls_types::{
     TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
 use ls_types::{
-    DocumentChanges, DocumentHighlight, DocumentHighlightKind, DocumentHighlightParams,
-    InitializeResult, OptionalVersionedTextDocumentIdentifier, PrepareRenameResponse,
-    ReferenceParams, RenameOptions, RenameParams, TextDocumentEdit, TextDocumentPositionParams,
-    WorkspaceEdit,
+    DocumentChanges, DocumentFormattingParams, DocumentHighlight, DocumentHighlightParams,
+    FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability, InitializeResult,
+    OptionalVersionedTextDocumentIdentifier, PrepareRenameResponse, ReferenceParams, RenameOptions,
+    RenameParams, SelectionRange, SelectionRangeParams, SelectionRangeProviderCapability,
+    SemanticTokens, SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensParams,
+    SemanticTokensResult, SemanticTokensServerCapabilities, SignatureHelp, SignatureHelpOptions,
+    SignatureHelpParams, TextDocumentEdit, TextDocumentPositionParams, TextEdit, WorkspaceEdit,
 };
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 
 use crate::document::{self, Configure};
 use crate::features::completion::FunctionInfo;
-use crate::features::{completion, definition, hover, inlay_hints, references, symbols};
+use crate::features::{
+    completion, definition, formatting, hover, inlay_hints, ranges, references, semantic_tokens,
+    signature_help, symbols,
+};
 use crate::state::DocumentState;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -55,14 +62,7 @@ pub fn serve(configure: Configure) -> Result<(), Error> {
         ..Default::default()
     };
     connection.initialize_finish(id, serde_json::to_value(initialize_result)?)?;
-    // An inlay hint request that comes in before the analysis of its text has
-    // nothing to answer with, so the client is told to ask again once there is.
-    let refresh_inlay_hints = params
-        .capabilities
-        .workspace
-        .and_then(|workspace| workspace.inlay_hint)
-        .and_then(|inlay_hint| inlay_hint.refresh_support)
-        .unwrap_or(false);
+    let (refresh, related_information) = (client.refresh, client.related_information);
 
     let documents = Documents::default();
     let (jobs, queue) = mpsc::channel();
@@ -72,7 +72,16 @@ pub fn serve(configure: Configure) -> Result<(), Error> {
         thread::Builder::new()
             .name("analysis".to_string())
             .spawn(move || {
-                analyse_jobs(&queue, &documents, &sender, configure, refresh_inlay_hints);
+                analyse_jobs(
+                    &queue,
+                    &documents,
+                    &sender,
+                    configure,
+                    Publish {
+                        refresh,
+                        related_information,
+                    },
+                );
             })?
     };
 
@@ -109,6 +118,28 @@ struct Client {
     /// Whether it takes edits tied to a version of a document, so it can
     /// reject an edit made for an older text.
     versioned_edits: bool,
+    /// What it can be told to ask for again.
+    refresh: Refresh,
+    /// Whether it takes the other places a diagnostic names, each with what
+    /// it says there (`relatedInformation`).
+    related_information: bool,
+}
+
+/// What the analysis thread sends the client besides the diagnostics
+/// themselves, as far as the client takes it.
+#[derive(Debug, Clone, Copy)]
+struct Publish {
+    refresh: Refresh,
+    /// Whether diagnostics keep their related information.
+    related_information: bool,
+}
+
+/// What the client can be told to ask for again once the current text is
+/// analysed: a request that came in before has nothing to answer with.
+#[derive(Debug, Clone, Copy, Default)]
+struct Refresh {
+    inlay_hints: bool,
+    semantic_tokens: bool,
 }
 
 impl Client {
@@ -127,6 +158,26 @@ impl Client {
                 .and_then(|workspace| workspace.workspace_edit.as_ref())
                 .and_then(|edit| edit.document_changes)
                 .unwrap_or(false),
+            related_information: capabilities
+                .text_document
+                .as_ref()
+                .and_then(|text_document| text_document.publish_diagnostics.as_ref())
+                .and_then(|publish| publish.related_information)
+                .unwrap_or(false),
+            refresh: Refresh {
+                inlay_hints: capabilities
+                    .workspace
+                    .as_ref()
+                    .and_then(|workspace| workspace.inlay_hint.as_ref())
+                    .and_then(|inlay_hint| inlay_hint.refresh_support)
+                    .unwrap_or(false),
+                semantic_tokens: capabilities
+                    .workspace
+                    .as_ref()
+                    .and_then(|workspace| workspace.semantic_tokens.as_ref())
+                    .and_then(|tokens| tokens.refresh_support)
+                    .unwrap_or(false),
+            },
         }
     }
 }
@@ -145,6 +196,20 @@ fn capabilities(client: &Client) -> ServerCapabilities {
         document_symbol_provider: Some(OneOf::Left(true)),
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
+        document_formatting_provider: Some(OneOf::Left(true)),
+        folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
+        selection_range_provider: Some(SelectionRangeProviderCapability::Simple(true)),
+        signature_help_provider: Some(SignatureHelpOptions {
+            trigger_characters: Some(vec!["(".to_string(), ",".to_string()]),
+            ..Default::default()
+        }),
+        semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
+            SemanticTokensOptions {
+                legend: semantic_tokens::legend(),
+                full: Some(SemanticTokensFullOptions::Bool(true)),
+                ..Default::default()
+            },
+        )),
         document_highlight_provider: Some(OneOf::Left(true)),
         rename_provider: Some(if client.prepares_rename {
             OneOf::Right(RenameOptions {
@@ -209,9 +274,9 @@ struct Job {
 // It commits an analysis that parsed even when a later edit has superseded
 // it, as the last good one: the completion caches (`variable_types` by name,
 // `expression_types` by end offset) work from it while the current text
-// doesn't parse, mapping the cursor back into the text it was of, and
-// `analysis_matches_source` stays false, so the AST-backed features (hover,
-// go-to-def, symbols, inlay hints) never map its spans onto edited text. Each
+// doesn't parse, mapping the cursor back into the text it was of, and the
+// AST-backed features (hover, go-to-def, symbols, inlay hints, …) answer from
+// it outside what changed since, through the mapping in `DocumentState`. Each
 // text it commits is newer than any it committed before, so a commit never
 // replaces a newer analysis. It publishes diagnostics only for the current
 // text. It holds the lock across the commit and the publish, as `didClose`
@@ -224,13 +289,13 @@ fn analyse_jobs(
     documents: &Documents,
     sender: &crossbeam_channel::Sender<Message>,
     configure: Configure,
-    refresh_inlay_hints: bool,
+    publish: Publish,
 ) {
     let mut worker = Worker {
         documents,
         sender,
         configure,
-        refresh_inlay_hints,
+        publish,
         refreshes: 0,
     };
     while let Ok(first) = queue.recv() {
@@ -255,8 +320,8 @@ struct Worker<'a> {
     documents: &'a Documents,
     sender: &'a crossbeam_channel::Sender<Message>,
     configure: Configure,
-    refresh_inlay_hints: bool,
-    /// The number of inlay hint refreshes sent, which numbers each one.
+    publish: Publish,
+    /// The number of refreshes sent, which numbers each one.
     refreshes: u64,
 }
 
@@ -295,8 +360,8 @@ impl Worker<'_> {
     fn analyse(&mut self, job: Job, publish: bool) {
         // A bug in the analyser mustn't end this thread, or diagnostics would
         // stop for the rest of the session: skip the text instead.
-        let Ok((diagnostics, analysed)) = panic::catch_unwind(AssertUnwindSafe(|| {
-            document::analyse(self.configure, &job.text)
+        let Ok((mut diagnostics, analysed)) = panic::catch_unwind(AssertUnwindSafe(|| {
+            document::analyse(self.configure, &job.uri, &job.text)
         })) else {
             notify::<LogMessage>(
                 self.sender,
@@ -326,12 +391,24 @@ impl Worker<'_> {
             open.state.set_analysis_of(job.text, analysed);
         }
         if publish && current {
-            if self.refresh_inlay_hints && open.state.analysis_matches_source {
-                self.refreshes += 1;
-                let id = RequestId::from(format!("inlay-hint-refresh-{}", self.refreshes));
-                let request = Request::new(id, InlayHintRefreshRequest::METHOD.to_string(), ());
-                // The send fails only once the client has gone.
-                let _ = self.sender.send(request.into());
+            if open.state.analysis_matches_source {
+                let refresh = self.publish.refresh;
+                let refreshes = [
+                    (refresh.inlay_hints, InlayHintRefreshRequest::METHOD),
+                    (refresh.semantic_tokens, SemanticTokensRefresh::METHOD),
+                ];
+                for (_, method) in refreshes.into_iter().filter(|(wanted, _)| *wanted) {
+                    self.refreshes += 1;
+                    let id = RequestId::from(format!("refresh-{}", self.refreshes));
+                    let request = Request::new(id, method.to_string(), ());
+                    // The send fails only once the client has gone.
+                    let _ = self.sender.send(request.into());
+                }
+            }
+            if !self.publish.related_information {
+                for diagnostic in &mut diagnostics {
+                    diagnostic.related_information = None;
+                }
             }
             publish_diagnostics(self.sender, job.uri, diagnostics, Some(job.version));
         }
@@ -411,9 +488,14 @@ impl Server {
         .on::<DocumentSymbolRequest>(Self::document_symbol)
         .on::<InlayHintRequest>(Self::inlay_hint)
         .on::<References>(Self::references)
+        .on::<SignatureHelpRequest>(Self::signature_help)
         .on::<DocumentHighlightRequest>(Self::document_highlight)
         .on_fallible::<PrepareRenameRequest>(Self::prepare_rename)
         .on_fallible::<Rename>(Self::rename)
+        .on_fallible::<Formatting>(Self::formatting)
+        .on_fallible::<SemanticTokensFullRequest>(Self::semantic_tokens)
+        .on_fallible::<FoldingRangeRequest>(Self::folding_ranges)
+        .on_fallible::<SelectionRangeRequest>(Self::selection_ranges)
         .finish();
     }
 
@@ -488,20 +570,7 @@ impl Server {
     }
 
     fn inlay_hint(&self, params: &InlayHintParams) -> Option<Vec<InlayHint>> {
-        let docs = self.documents.read();
-        docs.get(&params.text_document.uri)
-            .map(|open| &open.state)
-            .map(|state| {
-                if !state.analysis_matches_source {
-                    return Vec::new();
-                }
-                inlay_hints::collect(
-                    &state.ast,
-                    &state.analysis,
-                    &state.source,
-                    &state.line_index,
-                )
-            })
+        self.with_state(&params.text_document.uri, inlay_hints::collect)
     }
 
     fn hover(&self, params: &HoverParams) -> Option<Hover> {
@@ -509,13 +578,20 @@ impl Server {
         let uri = &params.text_document_position_params.text_document.uri;
         let position = params.text_document_position_params.position;
         docs.get(uri)
-            .map(|open| &open.state)
-            .filter(|state| state.analysis_matches_source)
-            .and_then(|state| hover::hover(state, position, &self.functions))
+            .and_then(|open| hover::hover(&open.state, position, &self.functions))
     }
 
-    /// Runs `feature` on the analysed state of the document at `uri`, if its
-    /// analysis is of the current text.
+    /// Runs `feature` on the state of the document at `uri`, if it's open.
+    /// The AST-backed features answer from the last analysis even while the
+    /// text has changed since, outside what changed: see
+    /// [`DocumentState::range_of`].
+    fn with_state<T>(&self, uri: &Uri, feature: impl FnOnce(&DocumentState) -> T) -> Option<T> {
+        let docs = self.documents.read();
+        docs.get(uri).map(|open| feature(&open.state))
+    }
+
+    /// Runs `feature` on the state of the document at `uri`, if its analysis
+    /// is of the current text, as rename needs.
     fn with_analysed<T>(&self, uri: &Uri, feature: impl FnOnce(&DocumentState) -> T) -> Option<T> {
         let docs = self.documents.read();
         docs.get(uri)
@@ -524,10 +600,19 @@ impl Server {
             .map(feature)
     }
 
+    /// The parameters of the call being written. Like completion, it answers
+    /// while the text doesn't parse, which it mostly doesn't mid-call.
+    fn signature_help(&self, params: &SignatureHelpParams) -> Option<SignatureHelp> {
+        let docs = self.documents.read();
+        let position = &params.text_document_position_params;
+        let open = docs.get(&position.text_document.uri)?;
+        signature_help::signature_help(&open.state, &self.functions, position.position)
+    }
+
     fn references(&self, params: &ReferenceParams) -> Option<Vec<Location>> {
         let position = &params.text_document_position;
         let uri = &position.text_document.uri;
-        let ranges = self.with_analysed(uri, |state| {
+        let ranges = self.with_state(uri, |state| {
             references::references(state, position.position, params.context.include_declaration)
         })?;
         Some(
@@ -546,28 +631,15 @@ impl Server {
         params: &DocumentHighlightParams,
     ) -> Option<Vec<DocumentHighlight>> {
         let position = &params.text_document_position_params;
-        let occurrences = self.with_analysed(&position.text_document.uri, |state| {
+        self.with_state(&position.text_document.uri, |state| {
             references::highlights(state, position.position)
-        })?;
-        Some(
-            occurrences
-                .into_iter()
-                .map(|occurrence| DocumentHighlight {
-                    range: occurrence.range,
-                    kind: Some(if occurrence.write {
-                        DocumentHighlightKind::WRITE
-                    } else {
-                        DocumentHighlightKind::READ
-                    }),
-                })
-                .collect(),
-        )
+        })
     }
 
     fn prepare_rename(
         &self,
         params: &TextDocumentPositionParams,
-    ) -> Result<Option<PrepareRenameResponse>, String> {
+    ) -> Result<Option<PrepareRenameResponse>, Refusal> {
         let range = self
             .with_analysed(&params.text_document.uri, |state| {
                 references::prepare_rename(state, params.position)
@@ -576,31 +648,36 @@ impl Server {
         Ok(range.map(PrepareRenameResponse::Range))
     }
 
-    fn rename(&self, params: &RenameParams) -> Result<Option<WorkspaceEdit>, String> {
+    fn rename(&self, params: &RenameParams) -> Result<Option<WorkspaceEdit>, Refusal> {
         let position = &params.text_document_position;
         let uri = &position.text_document.uri;
-        let docs = self.documents.read();
-        let open = docs
-            .get(uri)
-            .filter(|open| open.state.analysis_matches_source)
-            .ok_or(references::NOT_ANALYSED)?;
-        let Some(edits) = references::rename(
-            &open.state,
-            self.configure,
-            &self.functions,
-            position.position,
-            &params.new_name,
-        )?
-        else {
+        // Planned under the lock, and checked, which analyses the program
+        // twice, without it, so the analysis thread isn't held up meanwhile.
+        let (plan, version) = {
+            let docs = self.documents.read();
+            let open = docs
+                .get(uri)
+                .filter(|open| open.state.analysis_matches_source)
+                .ok_or(references::NOT_ANALYSED)?;
+            let plan = references::plan_rename(
+                &open.state,
+                &self.functions,
+                position.position,
+                &params.new_name,
+            )?;
+            (plan, open.version)
+        };
+        let Some(plan) = plan else {
             return Ok(None);
         };
+        let edits = plan.check(self.configure)?;
         // An edit tied to the version it was made for can't land on newer text.
         let edit = if self.versioned_edits {
             WorkspaceEdit {
                 document_changes: Some(DocumentChanges::Edits(vec![TextDocumentEdit {
                     text_document: OptionalVersionedTextDocumentIdentifier {
                         uri: uri.clone(),
-                        version: Some(open.version),
+                        version: Some(version),
                     },
                     edits: edits.into_iter().map(OneOf::Left).collect(),
                 }])),
@@ -615,14 +692,59 @@ impl Server {
         Ok(Some(edit))
     }
 
+    /// Formats the document's current text, which needn't be analysed yet.
+    fn formatting(
+        &self,
+        params: &DocumentFormattingParams,
+    ) -> Result<Option<Vec<TextEdit>>, Refusal> {
+        let docs = self.documents.read();
+        let Some(open) = docs.get(&params.text_document.uri) else {
+            return Ok(None);
+        };
+        Ok(Some(formatting::format(&open.state.source)?))
+    }
+
+    /// What can be folded. Like semantic tokens, a request for text that
+    /// changed since the last analysis is told so, and the editor keeps
+    /// what it has.
+    fn folding_ranges(
+        &self,
+        params: &FoldingRangeParams,
+    ) -> Result<Option<Vec<FoldingRange>>, Refusal> {
+        Ok(self.with_state(&params.text_document.uri, ranges::folding_ranges))
+    }
+
+    /// What expanding the selection grows to; see [`Self::folding_ranges`].
+    fn selection_ranges(
+        &self,
+        params: &SelectionRangeParams,
+    ) -> Result<Option<Vec<SelectionRange>>, Refusal> {
+        Ok(self.with_state(&params.text_document.uri, |state| {
+            ranges::selection_ranges(state, &params.positions)
+        }))
+    }
+
+    /// The document's semantic tokens. While its text has changed since the
+    /// last analysis, the names outside what changed keep theirs, and a
+    /// client that can is asked to refresh once the text is analysed.
+    fn semantic_tokens(
+        &self,
+        params: &SemanticTokensParams,
+    ) -> Result<Option<SemanticTokensResult>, Refusal> {
+        let data = self.with_state(&params.text_document.uri, semantic_tokens::tokens);
+        Ok(data.map(|data| {
+            SemanticTokensResult::Tokens(SemanticTokens {
+                result_id: None,
+                data,
+            })
+        }))
+    }
+
     fn goto_definition(&self, params: &GotoDefinitionParams) -> Option<GotoDefinitionResponse> {
         let docs = self.documents.read();
         let uri = &params.text_document_position_params.text_document.uri;
         let position = params.text_document_position_params.position;
-        let state = docs
-            .get(uri)
-            .map(|open| &open.state)
-            .filter(|state| state.analysis_matches_source)?;
+        let state = &docs.get(uri)?.state;
         let locations: Vec<Location> = definition::goto_definition(state, position)
             .into_iter()
             .map(|range| Location {
@@ -640,16 +762,7 @@ impl Server {
     fn document_symbol(&self, params: &DocumentSymbolParams) -> Option<DocumentSymbolResponse> {
         let docs = self.documents.read();
         docs.get(&params.text_document.uri)
-            .map(|open| &open.state)
-            .filter(|state| state.analysis_matches_source)
-            .map(|state| {
-                DocumentSymbolResponse::Nested(symbols::document_symbols(
-                    &state.ast,
-                    &state.analysis,
-                    &state.source,
-                    &state.line_index,
-                ))
-            })
+            .map(|open| DocumentSymbolResponse::Nested(symbols::document_symbols(&open.state)))
     }
 
     fn completion(&self, params: &CompletionParams) -> Option<CompletionResponse> {
@@ -661,6 +774,29 @@ impl Server {
             position,
             &self.functions,
         ))
+    }
+}
+
+/// Why a request gets an error rather than a result.
+struct Refusal {
+    code: ErrorCode,
+    message: String,
+}
+
+/// A refusal the client shows, as a rename that would change what the
+/// program means.
+impl From<String> for Refusal {
+    fn from(message: String) -> Self {
+        Self {
+            code: ErrorCode::RequestFailed,
+            message,
+        }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(message: &str) -> Self {
+        Self::from(message.to_string())
     }
 }
 
@@ -683,14 +819,14 @@ impl Requests<'_> {
     /// client shows, as rename does.
     fn on_fallible<R: ls_types::request::Request>(
         self,
-        handler: fn(&Server, &R::Params) -> Result<R::Result, String>,
+        handler: fn(&Server, &R::Params) -> Result<R::Result, Refusal>,
     ) -> Self {
         self.answer::<R>(handler)
     }
 
     fn answer<R: ls_types::request::Request>(
         mut self,
-        handler: impl FnOnce(&Server, &R::Params) -> Result<R::Result, String>,
+        handler: impl FnOnce(&Server, &R::Params) -> Result<R::Result, Refusal>,
     ) -> Self {
         let Some(request) = self.request.take_if(|request| request.method == R::METHOD) else {
             return self;
@@ -698,8 +834,8 @@ impl Requests<'_> {
         let response = match serde_json::from_value(request.params) {
             Ok(params) => match handler(self.server, &params) {
                 Ok(result) => Response::new_ok(request.id, result),
-                Err(message) => {
-                    Response::new_err(request.id, ErrorCode::RequestFailed as i32, message)
+                Err(Refusal { code, message }) => {
+                    Response::new_err(request.id, code as i32, message)
                 }
             },
             Err(error) => Response::new_err(
@@ -756,19 +892,35 @@ mod tests {
     /// Runs the analysis thread's loop over the texts `texts` of one document
     /// that came in before it got to any of them, and returns the document.
     fn analyse_in_turn(texts: &[&str]) -> (OpenDocument, Vec<Message>) {
-        analyse_with(texts, false, ndc_stdlib::register)
+        analyse_with(texts, Refresh::default(), ndc_stdlib::register)
     }
 
     fn analyse_in_turn_refreshing(
         texts: &[&str],
         refresh_inlay_hints: bool,
     ) -> (OpenDocument, Vec<Message>) {
-        analyse_with(texts, refresh_inlay_hints, ndc_stdlib::register)
+        let refresh = Refresh {
+            inlay_hints: refresh_inlay_hints,
+            semantic_tokens: false,
+        };
+        analyse_with(texts, refresh, ndc_stdlib::register)
     }
 
     fn analyse_with(
         texts: &[&str],
-        refresh_inlay_hints: bool,
+        refresh: Refresh,
+        configure: Configure,
+    ) -> (OpenDocument, Vec<Message>) {
+        let publish = Publish {
+            refresh,
+            related_information: true,
+        };
+        analyse_publishing(texts, publish, configure)
+    }
+
+    fn analyse_publishing(
+        texts: &[&str],
+        publish: Publish,
         configure: Configure,
     ) -> (OpenDocument, Vec<Message>) {
         let uri = Uri::from_str("file:///t.ndc").expect("a valid uri");
@@ -793,7 +945,7 @@ mod tests {
         }
         drop(jobs);
         let (sender, messages) = crossbeam_channel::unbounded();
-        analyse_jobs(&queue, &documents, &sender, configure, refresh_inlay_hints);
+        analyse_jobs(&queue, &documents, &sender, configure, publish);
         let open = documents.write().remove(&uri).expect("the document");
         (open, messages.try_iter().collect())
     }
@@ -807,6 +959,33 @@ mod tests {
         assert!(open.state.variable_types.contains_key("words"));
         // …and only the current text's diagnostics are published.
         assert_eq!(messages.len(), 1);
+    }
+
+    /// Whether each diagnostic published for `text` has related information,
+    /// for a client that does or doesn't take it.
+    fn related_information_published(text: &str, client_takes_it: bool) -> Vec<bool> {
+        let publish = Publish {
+            refresh: Refresh::default(),
+            related_information: client_takes_it,
+        };
+        let (_, messages) = analyse_publishing(&[text], publish, ndc_stdlib::register);
+        let [Message::Notification(notification)] = &messages[..] else {
+            panic!("one notification expected: {messages:?}");
+        };
+        let params: PublishDiagnosticsParams =
+            serde_json::from_value(notification.params.clone()).expect("diagnostics");
+        params
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.related_information.is_some())
+            .collect()
+    }
+
+    #[test]
+    fn related_information_is_sent_only_to_a_client_that_takes_it() {
+        let text = "fn f(x) => x + 1;\nf(\"a\");";
+        assert_eq!(related_information_published(text, true), [true]);
+        assert_eq!(related_information_published(text, false), [false]);
     }
 
     #[test]
@@ -842,6 +1021,27 @@ mod tests {
         assert_eq!(refreshes(&messages), 0);
     }
 
+    #[test]
+    fn the_client_is_told_to_refresh_semantic_tokens_once_the_current_text_is_analysed() {
+        let refresh = Refresh {
+            inlay_hints: false,
+            semantic_tokens: true,
+        };
+        let (_, messages) = analyse_with(
+            &["let x = 1 +;", "let x = 1;"],
+            refresh,
+            ndc_stdlib::register,
+        );
+        let methods: Vec<&str> = messages
+            .iter()
+            .filter_map(|message| match message {
+                Message::Request(request) => Some(request.method.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(methods, [SemanticTokensRefresh::METHOD]);
+    }
+
     // Each analysis configures one interpreter, so a `Configure` that counts
     // its calls counts the analyses. Each test has its own, as tests run at
     // the same time.
@@ -860,7 +1060,7 @@ mod tests {
         counting_configure!(configure, ANALYSES);
         let (open, messages) = analyse_with(
             &["let x = 1;", "let x = 12;", "let x = 123;"],
-            false,
+            Refresh::default(),
             configure,
         );
         assert_eq!(ANALYSES.load(std::sync::atomic::Ordering::Relaxed), 1);
@@ -876,7 +1076,7 @@ mod tests {
             "let words = [\"a\"];\nwords.len();",
             "let words = [\"a\"];\nwords.len();\nwords.",
         ];
-        let (open, messages) = analyse_with(&texts, false, configure);
+        let (open, messages) = analyse_with(&texts, Refresh::default(), configure);
         assert_eq!(ANALYSES.load(std::sync::atomic::Ordering::Relaxed), 2);
         assert!(!open.state.analysis_matches_source);
         assert!(open.state.variable_types.contains_key("words"));
@@ -889,7 +1089,7 @@ mod tests {
         counting_configure!(configure, ANALYSES);
         let (open, _) = analyse_with(
             &["let x = 1 +;", "let x = 1 + ;", "let x = 1 +  ;"],
-            false,
+            Refresh::default(),
             configure,
         );
         assert_eq!(ANALYSES.load(std::sync::atomic::Ordering::Relaxed), 1);

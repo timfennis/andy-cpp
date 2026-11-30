@@ -36,7 +36,7 @@ use crate::native_op::{NativeOp, list_element, list_index_error, list_set};
 use crate::value::{
     ClosureFunction, CompiledFunction, Function, NativeFunc, NativeFunction, Range,
 };
-use crate::{Natives, Object, Value};
+use crate::{Lazy, Natives, Object, Value};
 use ndc_analysis::CaptureSource;
 use ndc_core::StaticType;
 use ndc_lexer::Span;
@@ -909,6 +909,10 @@ impl Vm {
                             Err(message) => break Exit::Error(VmError::native(message)),
                         }
                     }
+                    Instr::Keys { dst, src } => match keys_of(&regs[src.index()]) {
+                        Ok(keys) => regs[dst.index()] = keys,
+                        Err(message) => break Exit::Error(VmError::native(message)),
+                    },
                     Instr::IterNext { iter, dst, offset } => {
                         let (iter, position) = (iter.index(), iter.index() + 1);
                         // A position is never negative.
@@ -1385,7 +1389,7 @@ impl Vm {
                     Some(name) => format!("while vectorising '{name}' at index {i}: "),
                     None => format!("while vectorising at index {i}: "),
                 };
-                e.message = format!("{prefix}{}", e.message);
+                e.message = format!("{prefix}{}", e.message).into();
                 e.span.get_or_insert(span);
                 e
             })?;
@@ -1550,6 +1554,20 @@ fn iterator_of(value: &Value) -> Result<Value, String> {
         }
         _ => Err(format!("{} is not iterable", value.static_type())),
     }
+}
+
+/// The lazy sequence of the keys of `value`, a map: what a set iterates
+/// as, which a loop or a native reads as it reads a map, without copying
+/// the keys first.
+#[inline(never)]
+fn keys_of(value: &Value) -> Result<Value, String> {
+    let keys = Lazy::keys(value.clone()).ok_or_else(|| {
+        format!(
+            "internal error: the keys of {} were taken as a set's",
+            value.static_type()
+        )
+    })?;
+    Ok(Value::Object(Rc::new(Object::Lazy(keys))))
 }
 
 /// Find the broadcast-axis length for a vec call: the shared length of every
@@ -2041,7 +2059,7 @@ mod tests {
         });
         let error = run(&Natives::default(), function).unwrap_err();
         assert_eq!(
-            error.message,
+            &*error.message,
             "expected the function to return String but it returned Int"
         );
         assert_eq!(error.span, Some(span));
@@ -2227,7 +2245,7 @@ mod tests {
             emit(b, Instr::Halt { src: Reg(0) });
         });
         let error = run(&Natives::default(), function).unwrap_err();
-        assert_eq!(error.message, "range bounds must be Int, got Bool");
+        assert_eq!(&*error.message, "range bounds must be Int, got Bool");
     }
 
     /// Sums the elements of two tuples with `GetIterator` and `IterNext`,
@@ -2319,7 +2337,7 @@ mod tests {
             emit(b, Instr::Halt { src: Reg(0) });
         });
         let error = run(&Natives::default(), function).unwrap_err();
-        assert_eq!(error.message, "Int is not iterable");
+        assert_eq!(&*error.message, "Int is not iterable");
     }
 
     fn run(natives: &Natives, function: CompiledFunction) -> Result<Value, VmError> {
@@ -2438,6 +2456,9 @@ mod tests {
             emit(b, Instr::Halt { src: Reg(0) });
         });
         let error = run(&Natives::default(), function).unwrap_err();
-        assert_eq!(error.message, "mismatched types: expected Bool, found Int");
+        assert_eq!(
+            &*error.message,
+            "mismatched types: expected Bool, found Int"
+        );
     }
 }

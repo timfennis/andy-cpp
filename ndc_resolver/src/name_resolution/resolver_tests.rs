@@ -53,7 +53,7 @@ fn uses(resolver: &NameResolver, symbol: SymbolId) -> usize {
     let reads = resolver
         .references
         .values()
-        .filter(|candidates| innermost(candidates) == symbol)
+        .filter(|candidates| !candidates.is_empty() && innermost(candidates) == symbol)
         .count();
     let writes = resolver
         .assignments
@@ -1276,15 +1276,46 @@ fn errors_are_reported_for_every_failing_statement() {
 #[test]
 fn a_failing_statement_stops_at_its_first_error() {
     assert_eq!(
-        all_errors("(a, b);"),
-        ["Identifier a has not previously been declared"]
+        all_errors("fn f(a, a) { missing }"),
+        ["Illegal redefinition of parameter a"]
     );
+}
+
+#[test]
+fn a_name_nothing_declares_resolves_to_none_and_resolution_carries_on() {
+    let mut resolver = new_resolver([]);
+    let statement = Parser::from_tokens(
+        Lexer::new("let x = 1; (a, x.b, c(x));", SourceId::new(0))
+            .collect::<Result<Vec<_>, _>>()
+            .expect("source lexes"),
+    )
+    .parse()
+    .expect("source parses");
+    for expression in &statement {
+        assert!(resolver.resolve_statement(expression));
+    }
+    let errors = resolver
+        .take_errors()
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        errors,
+        [
+            "Identifier a has not previously been declared",
+            "Identifier b has not previously been declared",
+            "Identifier c has not previously been declared",
+        ]
+    );
+    let [x] = declared(&resolver);
+    assert_eq!(uses(&resolver, x), 2);
+    assert!(resolver.getters.values().all(Candidates::is_empty));
 }
 
 #[test]
 fn statements_after_an_error_still_resolve() {
     let mut resolver = new_resolver([]);
-    resolve_source(&mut resolver, "missing; let x = 1; x;").unwrap_err();
+    resolve_source(&mut resolver, "missing = 1; let x = 1; x;").unwrap_err();
 
     let [x] = declared(&resolver);
     assert_eq!(uses(&resolver, x), 1);
@@ -1294,7 +1325,7 @@ fn statements_after_an_error_still_resolve() {
 #[test]
 fn a_function_whose_declaration_fails_still_binds_its_name() {
     let mut resolver = new_resolver([]);
-    resolve_source(&mut resolver, "fn f() => missing;").unwrap_err();
+    resolve_source(&mut resolver, "fn f() { missing = 1; }").unwrap_err();
     resolve_source(&mut resolver, "f;").unwrap();
 
     let [f] = declared(&resolver);
