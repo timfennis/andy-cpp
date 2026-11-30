@@ -1,0 +1,3 @@
+// A digit the base doesn't have is an error that names the text.
+// expect-error: cannot parse "19" as Int in base 8
+print(int("19", 8));
