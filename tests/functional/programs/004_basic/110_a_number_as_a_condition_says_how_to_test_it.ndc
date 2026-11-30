@@ -1,0 +1,6 @@
+// A number isn't a condition; the error says to compare it.
+// expect-error: compare it, as in `n != 0`
+let n = 3;
+if n {
+    print(n);
+}

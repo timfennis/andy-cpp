@@ -372,7 +372,7 @@ mod inner {
                     }
                 },
                 Err(e) => {
-                    err = Some(e.message);
+                    err = Some(e.message.into());
                     Ordering::Equal
                 }
             }
