@@ -27,7 +27,7 @@ enum Source {
     /// The elements of a value a `for` loop iterates over, but not of a lazy
     /// sequence, whose steps a lazy sequence made from it takes over.
     Elements(Value),
-    /// One value, again and again: `repeat(x)`.
+    /// Copies of one value, again and again: `repeat(x)`.
     Repeat(Value),
     /// The keys of a map: the elements of a set, which the compiler makes a
     /// lazy sequence of where a set is iterated.
@@ -96,7 +96,7 @@ impl Lazy {
         })
     }
 
-    /// The lazy sequence that gives `value` again and again, without end.
+    /// The lazy sequence that gives copies of `value` again and again, without end.
     pub fn repeat(value: Value) -> Self {
         Self {
             source: Source::Repeat(value),
@@ -217,7 +217,7 @@ impl SourceCursor {
     fn next(&mut self) -> Option<Value> {
         match self {
             Self::Elements(elements) => elements.next(),
-            Self::Repeat(value) => Some(value.clone()),
+            Self::Repeat(value) => Some(value.deep_copy()),
         }
     }
 }

@@ -20,6 +20,16 @@ print(element, my_list);  // 99 [1,2,4]
 
 The values of a list share one type. To put values of different types in one list, like `[1, "a"]`, annotate it: `let xs: [Any] = [1, "a"];` (see [Values of different types](../types.md#values-of-different-types)).
 
+## Filling a list
+
+`repeat(value, n)` makes a list of `n` copies of `value`. Repeat a row to make a grid: each row is a list of its own, so changing one leaves the others as they were:
+
+```ndc
+let grid = 0.repeat(3).repeat(2);
+grid[0][1] = 5;
+print(grid);  // [[0,5,0],[0,0,0]]
+```
+
 ## Indexing
 
 Lists, strings, and tuples also support negative indexes. Negative indexes count from the end.
