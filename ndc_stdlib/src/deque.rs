@@ -91,12 +91,6 @@ mod inner {
         deque.contains(&value)
     }
 
-    /// Returns `true` if the `deque` is empty and `false` otherwise.
-    #[function(signature = "<T>(Deque<T>) -> Bool")]
-    pub fn is_empty(deque: &VecDeque<Value>) -> bool {
-        deque.is_empty()
-    }
-
     /// Removes all elements from the `deque`
     #[function(signature = "<T>(Deque<T>)")]
     pub fn clear(deque: &mut VecDeque<Value>) {
