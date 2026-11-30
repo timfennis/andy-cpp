@@ -124,6 +124,9 @@ fn into_diagnostics(err: InterpreterError) -> Vec<Diagnostic<SourceId>> {
                     Label::primary(span.source_id(), span.range()).with_message("related to this"),
                 ]);
             }
+            if let Some(help) = err.help {
+                d = d.with_notes(vec![help.0.to_owned()]);
+            }
             vec![d]
         }
     }

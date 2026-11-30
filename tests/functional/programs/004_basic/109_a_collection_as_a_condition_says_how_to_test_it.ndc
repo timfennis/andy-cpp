@@ -1,0 +1,6 @@
+// A collection isn't a condition; the error says how to ask whether it's empty.
+// expect-error: `not xs.is_empty` says whether it has elements
+let stack = [1, 2];
+while stack {
+    stack.pop;
+}
