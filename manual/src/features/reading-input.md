@@ -53,3 +53,12 @@ press Ctrl-D (Ctrl-Z and Enter on Windows).
 let input = read_stdin();
 let sections = input.trim().paragraphs;
 ```
+
+## Reading numbers
+
+`int` reads a number from a string, and `nums` finds every number in one. For a number written in another base, such as binary, give `int` the base:
+
+```ndc
+print(int("42"), "x=3, y=-12".nums);  // 42 [3,-12]
+print(int("1011", 2), int("ff", 16));  // 11 255
+```

@@ -1140,6 +1140,17 @@ fn register_conversions(env: &mut FunctionRegistry<NativeSpec>) {
         );
     }
 
+    declare_signature(
+        env,
+        "int",
+        "(String, Int) -> Int",
+        "Reads a string as an integer written in a base from 2 to 36: `int(\"101\", 2)` gives `5`, `int(\"ff\", 16)` gives `255`.",
+        |args| {
+            arity(args, 2)?;
+            parse_int_in_base(&args[0], &args[1]).map(Value::Int)
+        },
+    );
+
     for left_mode in NumericMode::ALL {
         for right_mode in NumericMode::ALL {
             let output = left_mode.promote(right_mode);
@@ -1223,6 +1234,40 @@ fn convert_to_int(value: &Value) -> Result<i64, VmError> {
         Value::Int(_) | Value::Float(_) | Value::Number(_) => unreachable!("handled above"),
     };
     converted.ok_or_else(cannot_convert)
+}
+
+/// The `Int` the string `text` writes in base `base`: `"ff"` in base 16 is
+/// 255.
+fn parse_int_in_base(text: &Value, base: &Value) -> Result<i64, VmError> {
+    let Value::Int(base) = *base else {
+        return Err(VmError::native(format!(
+            "expected an Int base, got {}",
+            base.diagnostic_type()
+        )));
+    };
+    let radix = u32::try_from(base)
+        .ok()
+        .filter(|radix| (2..=36).contains(radix))
+        .ok_or_else(|| VmError::native(format!("a base is from 2 to 36, not {base}")))?;
+    let Value::Object(object) = text else {
+        return Err(VmError::native(format!(
+            "expected a String, got {}",
+            text.diagnostic_type()
+        )));
+    };
+    let Object::String(text) = object.as_ref() else {
+        return Err(VmError::native(format!(
+            "expected a String, got {}",
+            text.diagnostic_type()
+        )));
+    };
+    let text = text.borrow();
+    i64::from_str_radix(&text, radix).map_err(|err| {
+        VmError::native(format!(
+            "cannot parse {} as Int in base {base}: {err}",
+            quoted(&text)
+        ))
+    })
 }
 
 fn convert_to_float(value: &Value) -> Result<f64, VmError> {

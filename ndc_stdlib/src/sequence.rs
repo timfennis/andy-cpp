@@ -827,6 +827,24 @@ mod inner {
         ))
     }
 
+    /// Returns every order of all the elements of `seq`, as a list of lists:
+    /// `[1, 2, 3].permutations` gives `[[1,2,3],[1,3,2],[2,1,3],[2,3,1],[3,1,2],[3,2,1]]`.
+    #[function(name = "permutations", signature = "<T>(Iterable<T>) -> [[T]]")]
+    pub fn all_permutations(seq: Value) -> anyhow::Result<Value> {
+        let elements: Vec<Value> = seq
+            .iter()
+            .ok_or_else(|| anyhow!("permutations requires a sequence"))?
+            .collect();
+        let k = elements.len();
+        Ok(Value::list(
+            elements
+                .into_iter()
+                .permutations(k)
+                .map(Value::list)
+                .collect::<Vec<Value>>(),
+        ))
+    }
+
     /// Returns all prefixes of the string as a list of strings.
     #[function(name = "prefixes", return_type = Vec<String>)]
     pub fn prefixes_string(text: &str) -> Value {
