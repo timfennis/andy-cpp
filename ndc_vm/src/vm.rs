@@ -1389,7 +1389,7 @@ impl Vm {
                     Some(name) => format!("while vectorising '{name}' at index {i}: "),
                     None => format!("while vectorising at index {i}: "),
                 };
-                e.message = format!("{prefix}{}", e.message);
+                e.message = format!("{prefix}{}", e.message).into();
                 e.span.get_or_insert(span);
                 e
             })?;
@@ -2059,7 +2059,7 @@ mod tests {
         });
         let error = run(&Natives::default(), function).unwrap_err();
         assert_eq!(
-            error.message,
+            &*error.message,
             "expected the function to return String but it returned Int"
         );
         assert_eq!(error.span, Some(span));
@@ -2245,7 +2245,7 @@ mod tests {
             emit(b, Instr::Halt { src: Reg(0) });
         });
         let error = run(&Natives::default(), function).unwrap_err();
-        assert_eq!(error.message, "range bounds must be Int, got Bool");
+        assert_eq!(&*error.message, "range bounds must be Int, got Bool");
     }
 
     /// Sums the elements of two tuples with `GetIterator` and `IterNext`,
@@ -2337,7 +2337,7 @@ mod tests {
             emit(b, Instr::Halt { src: Reg(0) });
         });
         let error = run(&Natives::default(), function).unwrap_err();
-        assert_eq!(error.message, "Int is not iterable");
+        assert_eq!(&*error.message, "Int is not iterable");
     }
 
     fn run(natives: &Natives, function: CompiledFunction) -> Result<Value, VmError> {
@@ -2456,6 +2456,9 @@ mod tests {
             emit(b, Instr::Halt { src: Reg(0) });
         });
         let error = run(&Natives::default(), function).unwrap_err();
-        assert_eq!(error.message, "mismatched types: expected Bool, found Int");
+        assert_eq!(
+            &*error.message,
+            "mismatched types: expected Bool, found Int"
+        );
     }
 }

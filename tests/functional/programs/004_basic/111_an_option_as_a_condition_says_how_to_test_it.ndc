@@ -1,0 +1,6 @@
+// An Option isn't a condition; the error says how to ask whether it holds a value.
+// expect-error: `x.is_some` says whether it holds a value
+let found = Some(1);
+if found {
+    print(found);
+}

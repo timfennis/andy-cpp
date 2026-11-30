@@ -392,7 +392,7 @@ fn wrong_mode(mode: NumericMode, value: &Value) -> VmError {
 }
 
 fn eval_int_binary(operation: BinaryOperation, left: i64, right: i64) -> Result<i64, VmError> {
-    let failed = || VmError::native(ndc_vm::integer_overflow(left, operation.name(), right));
+    let failed = || ndc_vm::integer_overflow(left, operation.name(), right);
 
     // Each operation carries its own precondition, so add, subtract and
     // multiply test nothing but their own overflow flag.
@@ -797,7 +797,10 @@ where
                 } else {
                     accumulator.checked_add(*value)
                 }
-                .ok_or_else(|| VmError::native("integer aggregate overflowed".to_string()))
+                .ok_or_else(|| {
+                    VmError::native("integer aggregate overflowed")
+                        .with_help(&ndc_vm::AGGREGATES_OF_ANY_SIZE)
+                })
             })?;
             Ok(Value::Int(value))
         }

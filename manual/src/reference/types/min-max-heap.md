@@ -13,3 +13,21 @@ for x in [2, 3, 1] {
 }
 print(heap.list(), heap.len(), heap.pop());  // [3,2,1] 3 3
 ```
+
+## Taking elements until it's empty
+
+`pop` takes the smallest element out of a `MinHeap`, and `is_empty` says whether any are left, which is the loop at the heart of Dijkstra's algorithm:
+
+```ndc
+let queue = MinHeap();
+queue.push((4, "d"));
+queue.push((1, "a"));
+queue.push((2, "b"));
+while not queue.is_empty {
+    let (cost, name) = queue.pop;
+    print(cost, name);
+}
+// 1 a
+// 2 b
+// 4 d
+```

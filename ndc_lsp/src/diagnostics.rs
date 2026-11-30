@@ -75,7 +75,7 @@ impl Diagnostics<'_> {
             }
             InterpreterError::Vm(err) => {
                 let span = err.span.unwrap_or(Span::new(SourceId::SYNTHETIC, 0, 0));
-                vec![self.make(span, err.message.clone(), None)]
+                vec![self.make(span, err.message.to_string(), err.help.map(|help| help.0))]
             }
         }
     }
