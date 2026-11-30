@@ -1,4 +1,4 @@
 // `++=` would give the variable a tuple of another length, which is another type.
-// expect-error: found (Int, Int, Int, Int, Int) but expected (Int, Int, Int)
+// expect-error: can't assign a (Int, Int, Int, Int, Int) to `b`, which holds a (Int, Int, Int)
 let b = (1, 2, 3);
 b ++= (4, 5);

@@ -148,7 +148,7 @@ impl Analyser {
         span: Span,
     ) {
         if !self.accepts_write(stored_type, value_type) {
-            self.emit_rejected_write(stored_type, value_type, span, false);
+            self.emit_rejected_write(stored_type, value_type, span, None);
         }
     }
 
@@ -157,14 +157,15 @@ impl Analyser {
     /// of `if c { 1 } else { "a" }`, are reported as such once they're
     /// settled, unless a later use makes them `Any`s, as `let v: Any = …`
     /// does, so their write is checked again then.
-    /// `into_variable` says it's an assignment to a variable, which the help
-    /// then explains.
+    /// `target` is what's written, if it's a variable or what a function
+    /// returns, which the error names and points back to the declaration
+    /// of.
     pub(super) fn emit_rejected_write(
         &mut self,
         stored_type: &StaticType,
         value_type: &StaticType,
         span: Span,
-        into_variable: bool,
+        target: Option<WriteTarget>,
     ) {
         if let StaticType::Var(var) = self.vars.resolve(value_type)
             && self.vars.is_literal(var)
@@ -174,38 +175,45 @@ impl Analyser {
                 stored_type: stored_type.clone(),
                 value_type: value_type.clone(),
                 span,
+                target,
                 recording: self.recording,
                 copied_through: self.copied_through.clone(),
             });
             return;
         }
-        let mut error = AnalysisError::mismatched_types(
-            &self.vars.shown(value_type),
-            &self.vars.shown(stored_type),
-            span,
-        );
+        let found = self.vars.shown(value_type);
+        let expected = self.vars.shown(stored_type);
+        let into_variable = matches!(target, Some(WriteTarget::Variable(_)));
+        let mut error = match target {
+            Some(WriteTarget::Variable(variable)) => AnalysisError::assigned_to_variable(
+                self.resolver.symbol_name(variable),
+                &found,
+                &expected,
+                span,
+                self.resolver.declared_at(variable),
+            ),
+            Some(WriteTarget::Return {
+                function,
+                annotation,
+            }) => AnalysisError::returned_from_function(
+                function.as_deref(),
+                &found,
+                &expected,
+                span,
+                annotation,
+            ),
+            None => AnalysisError::mismatched_types(&found, &expected, span),
+        };
         let value_is_a_number = matches!(
-            self.vars.shown(value_type),
+            found,
             StaticType::Int | StaticType::Float | StaticType::Number
         );
-        let stored = self.vars.resolve(stored_type);
         if self.vars.has_number_literal(stored_type) && value_is_a_number {
+            error = error
+                .with_help("A number written without a `.` is an Int, as `0`; `0.0` is a Float");
+        } else if into_variable && self.vars.resolve(stored_type) == StaticType::unit() {
             error = error.with_help(
-                "A number written without a `.` is an Int, and a variable holds what it's \
-                 given first: write it as a Float, as in `let total = 0.0`, or annotate the \
-                 variable, as in `let total: Float = 0`",
-            );
-        } else if into_variable && stored == StaticType::unit() {
-            error = error.with_help(
-                "`()` holds nothing, and a variable holds what it's given first. A value that \
-                 only comes later is an `Option`: start with `None` and write `Some(…)`, as in \
-                 `let best = None;` and `best = Some(x)`",
-            );
-        } else if into_variable {
-            error = error.with_help(
-                "A variable holds one type, the type of what it's given first. Use a new name \
-                 for a value of another type, or annotate the variable with `Any` to hold values \
-                 of different types, as in `let x: Any = 1`",
+                "For a value that only comes later, start with `None` and assign `Some(…)`",
             );
         }
         self.emit(error);
@@ -231,7 +239,14 @@ impl Analyser {
             }
             let recording = std::mem::replace(&mut self.recording, write.recording);
             let copied_through = std::mem::replace(&mut self.copied_through, write.copied_through);
-            self.check_write(&write.stored_type, &write.value_type, write.span);
+            if !self.accepts_write(&write.stored_type, &write.value_type) {
+                self.emit_rejected_write(
+                    &write.stored_type,
+                    &write.value_type,
+                    write.span,
+                    write.target,
+                );
+            }
             self.recording = recording;
             self.copied_through = copied_through;
         }
@@ -250,10 +265,12 @@ impl Analyser {
     ) {
         self.solve_waiting();
         match &lvalue.target {
-            // A variable's error says how its type is decided.
+            // A variable's error names it and points at its declaration.
             AssignmentTarget::Identifier { .. } => {
                 if !self.accepts_write(stored_type, value_type) {
-                    self.emit_rejected_write(stored_type, value_type, span, true);
+                    let variable = self.resolver.assigned_symbol(lvalue.id);
+                    let target = Some(WriteTarget::Variable(variable));
+                    self.emit_rejected_write(stored_type, value_type, span, target);
                 }
             }
             AssignmentTarget::Member { .. } | AssignmentTarget::Index { .. } => {
@@ -273,12 +290,28 @@ impl Analyser {
     }
 }
 
+/// What a write that doesn't fit stores into, when its error names it and
+/// points back to where its type is declared.
+#[derive(Debug, Clone)]
+pub(super) enum WriteTarget {
+    /// A variable a `let` or an assignment writes, as `x` in `x = "a"`.
+    Variable(SymbolId),
+    /// What a function returns, as annotated at `annotation`: `-> Int` in
+    /// `fn f() -> Int { "a" }`. `function` is its name, if it has one.
+    Return {
+        function: Option<String>,
+        annotation: Span,
+    },
+}
+
 /// A write of values that share no type, put off until they're settled.
 #[derive(Debug)]
 pub(super) struct DeferredWrite {
     stored_type: StaticType,
     value_type: StaticType,
     span: Span,
+    /// What's written, if the error names it.
+    target: Option<WriteTarget>,
     recording: Option<SymbolId>,
     copied_through: Option<Origin>,
 }

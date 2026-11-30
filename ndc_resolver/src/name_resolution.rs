@@ -50,6 +50,9 @@ pub struct NameResolver {
     /// nodes. In `fn a(x) { }`, keyed by the function declaration's node,
     /// since the name has no node of its own.
     declarations: HashMap<NodeId, SymbolId>,
+    /// Where each variable is declared: the name in its `let`, parameter
+    /// list or loop head. In `let (a, b) = ...`, `a` and `b`.
+    declared_at: HashMap<SymbolId, Span>,
     /// Every symbol an identifier use could mean, keyed by the identifier's
     /// node. The type pass picks between them.
     references: HashMap<NodeId, Candidates>,
@@ -524,6 +527,7 @@ impl NameResolver {
             symbols,
             scopes,
             declarations: Default::default(),
+            declared_at: Default::default(),
             references: Default::default(),
             assignments: Default::default(),
             captures: Default::default(),
@@ -733,6 +737,12 @@ impl NameResolver {
 
     pub fn symbol_name(&self, symbol: SymbolId) -> &str {
         self.symbols.name(symbol)
+    }
+
+    /// Where the variable `symbol` is declared, if it's a variable: the name
+    /// in its `let`, parameter list or loop head.
+    pub fn declared_at(&self, symbol: SymbolId) -> Option<Span> {
+        self.declared_at.get(&symbol).copied()
     }
 
     /// What the struct declared at `node` bound.
@@ -1311,12 +1321,13 @@ impl NameResolver {
 
     fn declare_pattern(&mut self, pattern: &BindingPatternLocation) {
         match &pattern.pattern {
-            BindingPattern::Identifier { identifier, .. } => {
+            BindingPattern::Identifier { identifier, span } => {
                 let symbol = self
                     .symbols
                     .declare(identifier.to_owned(), BindingKind::Plain);
                 self.scopes.bind(symbol, &self.symbols);
                 self.declarations.insert(pattern.id, symbol);
+                self.declared_at.insert(symbol, *span);
             }
             BindingPattern::Sequence(items) => {
                 for item in items {

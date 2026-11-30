@@ -1,5 +1,5 @@
 // Same shape, different name: struct types are nominal.
-// expect-error: mismatched types: found Bar but expected Foo
+// expect-error: can't assign a Bar to `a`, which holds a Foo
 struct Foo { x: Int }
 struct Bar { x: Int }
 

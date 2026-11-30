@@ -244,7 +244,11 @@ mod tests {
         assert!(document.set_text("let x = 1;").is_empty());
         let diagnostics = document.set_text("let x: Int = \"no\";");
         assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-        assert!(diagnostics[0].message.contains("mismatched types"));
+        assert!(
+            diagnostics[0]
+                .message
+                .contains("can't assign a String to `x`")
+        );
     }
 
     #[test]
