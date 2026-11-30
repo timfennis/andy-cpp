@@ -1,0 +1,15 @@
+// `is_empty` takes every collection `len` takes: heaps, deques, lists, strings,
+// maps, sets and ranges.
+// expect-output: false true true true false
+// expect-output: true false false true true false
+// expect-output: 3
+let heap = MinHeap();
+heap.push(3);
+let max_heap: MaxHeap<Int> = MaxHeap();
+let deque: Deque<Int> = Deque();
+let empty: [Int] = [];
+print(heap.is_empty, max_heap.is_empty, deque.is_empty, empty.is_empty, [1].is_empty);
+print("".is_empty, "a".is_empty, %{1}.is_empty, %{:0}.is_empty, (1..1).is_empty, (1..=1).is_empty);
+while not heap.is_empty {
+    print(heap.pop);
+}

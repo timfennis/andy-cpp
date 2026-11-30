@@ -106,12 +106,6 @@ mod inner {
         map.insert(key, Value::unit());
     }
 
-    /// Returns true if the map or set contains no elements.
-    #[function(signature = "<K, V>(%{K: V}) -> Bool")]
-    pub fn is_empty(map: &HashMap<Value, Value>) -> bool {
-        map.is_empty()
-    }
-
     /// Intersection-assign: retains only elements present in both maps or sets.
     #[function(name = "&=", signature = "<K, V, W>(%{K: V}, %{K: W}) -> %{K: V}")]
     pub fn intersect_assign(lhs: Value, rhs: Value) -> anyhow::Result<Value> {

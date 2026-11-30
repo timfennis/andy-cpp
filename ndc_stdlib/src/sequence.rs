@@ -430,32 +430,21 @@ mod inner {
     #[function(signature = "<T>(MinHeap<T>) -> Int")]
     #[function(signature = "<T>(MaxHeap<T>) -> Int")]
     pub fn len(seq: Value) -> anyhow::Result<i64> {
-        let Value::Object(obj) = &seq else {
-            return Err(anyhow!(
-                "cannot determine the length of {}",
-                seq.static_type()
-            ));
-        };
-        let length = match obj.as_ref() {
-            Object::List(l) => l.borrow().len(),
-            Object::Deque(d) => d.borrow().len(),
-            Object::String(s) => s.char_count(),
-            Object::Map { entries, .. } => entries.borrow().len(),
-            Object::MinHeap(h) => h.borrow().len(),
-            Object::MaxHeap(h) => h.borrow().len(),
-            Object::Range(range) => {
-                return i64::try_from(range.len())
-                    .ok()
-                    .ok_or_else(|| anyhow!("{range} has more elements than an Int can count"));
-            }
-            _ => {
-                return Err(anyhow!(
-                    "cannot determine the length of {}",
-                    seq.static_type()
-                ));
-            }
-        };
-        Ok(length as i64)
+        i64::try_from(size(&seq)?)
+            .map_err(|_too_many| anyhow!("{seq} has more elements than an Int can count"))
+    }
+
+    /// Returns whether a collection whose size is known has no elements: `[].is_empty` and
+    /// `"".is_empty` are `true`, `%{1}.is_empty` is `false`. It takes what `len` takes.
+    #[function(signature = "<T>([T]) -> Bool")]
+    #[function(signature = "(Range) -> Bool")]
+    #[function(signature = "(String) -> Bool")]
+    #[function(signature = "<K, V>(%{K: V}) -> Bool")]
+    #[function(signature = "<T>(Deque<T>) -> Bool")]
+    #[function(signature = "<T>(MinHeap<T>) -> Bool")]
+    #[function(signature = "<T>(MaxHeap<T>) -> Bool")]
+    pub fn is_empty(seq: Value) -> anyhow::Result<bool> {
+        Ok(size(&seq)? == 0)
     }
 
     /// Reduces/folds the given sequence using the given combining function and a custom initial value.
@@ -1070,6 +1059,26 @@ mod inner {
         values.resize(times, value);
         Ok(Value::list(values))
     }
+}
+
+/// The number of elements of a collection whose size is known, which `len` and `is_empty` take:
+/// a string's is its number of characters.
+fn size(seq: &Value) -> anyhow::Result<u128> {
+    let unknown = || anyhow!("cannot determine the length of {}", seq.static_type());
+    let Value::Object(obj) = seq else {
+        return Err(unknown());
+    };
+    let size = match obj.as_ref() {
+        Object::List(l) => l.borrow().len(),
+        Object::Deque(d) => d.borrow().len(),
+        Object::String(s) => s.char_count(),
+        Object::Map { entries, .. } => entries.borrow().len(),
+        Object::MinHeap(h) => h.borrow().len(),
+        Object::MaxHeap(h) => h.borrow().len(),
+        Object::Range(range) => return Ok(range.len()),
+        _ => return Err(unknown()),
+    };
+    Ok(size as u128)
 }
 
 /// The runs of `seq`, a new one starting between two neighbours `same` gives `false` for.
