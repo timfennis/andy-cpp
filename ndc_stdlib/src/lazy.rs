@@ -153,7 +153,7 @@ fn register_steps(env: &mut FunctionRegistry<NativeSpec>) {
     simple(
         env,
         "repeat",
-        "A lazy sequence that gives `value` again and again, without end: `repeat(0).take(3)` gives `0`, `0`, `0`.",
+        "A lazy sequence that gives copies of `value` again and again, without end: `repeat(0).take(3)` gives `0`, `0`, `0`. The copies share no list, map or other container.",
         "<T>(T) -> Lazy<T>",
         |args| Ok(lazy_value(Lazy::repeat(args[0].clone()))),
     );

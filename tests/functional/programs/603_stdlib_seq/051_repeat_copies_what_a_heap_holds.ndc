@@ -1,0 +1,9 @@
+// A heap's elements are copied too, so a list taken out of one copy of a
+// repeated heap changes in that copy only.
+// expect-output: [0,1] [0] [0]
+let heap = MinHeap();
+heap.push([0]);
+let copies = heap.repeat(2);
+let first = copies[0].pop;
+first.push(1);
+print(first, copies[1].pop, heap.pop);

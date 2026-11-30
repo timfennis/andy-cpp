@@ -1049,14 +1049,22 @@ mod inner {
         })
     }
 
-    /// Returns a list of `times` copies of `value`. Use `repeat(value)` for a lazy sequence of them without end.
+    /// Returns a list of `times` copies of `value`, which share no list, map or other container:
+    /// in `let grid = 0.repeat(3).repeat(2)`, `grid[0][0] = 1` changes only the first row. Use
+    /// `repeat(value)` for a lazy sequence of them without end.
     #[function(name = "repeat", signature = "<T>(T, Int) -> [T]")]
     pub fn repeat_times(value: Value, times: usize) -> anyhow::Result<Value> {
         let mut values = Vec::new();
         values
             .try_reserve_exact(times)
             .map_err(|_too_many| anyhow!("can't make a list of {times} elements"))?;
-        values.resize(times, value);
+        // A number or a Bool is its own copy, and a list of them is quicker to fill.
+        match value {
+            Value::Object(_) => {
+                values.extend(std::iter::repeat_with(|| value.deep_copy()).take(times));
+            }
+            scalar => values.resize(times, scalar),
+        }
         Ok(Value::list(values))
     }
 }

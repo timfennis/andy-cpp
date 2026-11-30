@@ -1,0 +1,19 @@
+// `repeat` gives copies of its value that share no container with it or with
+// each other, so a row repeated into a grid changes on its own.
+// expect-output: [[1,0],[0,0]]
+// expect-output: [5] [[5],[5,6]]
+// expect-output: [[[9,0],[0,0]],[[0,0],[0,0]]]
+// expect-output: [[0,1],[0]]
+let grid = [0, 0].repeat(2);
+grid[0][0] = 1;
+print(grid);
+let row = [5];
+let rows = row.repeat(2);
+rows[1].push(6);
+print(row, rows);
+let cube = 0.repeat(2).repeat(2).repeat(2);
+cube[0][0][0] = 9;
+print(cube);
+let lists = repeat([0]).take(2).list;
+lists[0].push(1);
+print(lists);
