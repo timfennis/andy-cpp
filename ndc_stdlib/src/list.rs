@@ -186,12 +186,6 @@ mod inner {
         list.clear();
     }
 
-    /// Returns `true` if the list contains no elements
-    #[function(signature = "<T>([T]) -> Bool")]
-    pub fn is_empty(list: &[Value]) -> bool {
-        list.is_empty()
-    }
-
     /// Splits the collection into two at the given index.
     #[function(signature = "<T>([T], Int) -> [T]")]
     pub fn split_off(list: &mut Vec<Value>, index: usize) -> anyhow::Result<Value> {
