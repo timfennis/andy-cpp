@@ -215,6 +215,10 @@ impl Analyser {
             error = error.with_help(
                 "For a value that only comes later, start with `None` and assign `Some(…)`",
             );
+        } else if expected == StaticType::Bool
+            && let Some(help) = how_to_test(&found)
+        {
+            error = error.with_help(help);
         }
         self.emit(error);
     }
@@ -314,4 +318,27 @@ pub(super) struct DeferredWrite {
     target: Option<WriteTarget>,
     recording: Option<SymbolId>,
     copied_through: Option<Origin>,
+}
+
+/// How to get a Bool out of a value of type `found`, which isn't one, as
+/// `while queue { … }` needs: `not queue.is_empty`.
+fn how_to_test(found: &StaticType) -> Option<&'static str> {
+    match found {
+        StaticType::List(_)
+        | StaticType::String
+        | StaticType::Map { .. }
+        | StaticType::Range
+        | StaticType::Deque(_)
+        | StaticType::MinHeap(_)
+        | StaticType::MaxHeap(_) => {
+            Some("A collection isn't true or false: `not xs.is_empty` says whether it has elements")
+        }
+        StaticType::Int | StaticType::Float | StaticType::Number => {
+            Some("A number isn't true or false: compare it, as in `n != 0`")
+        }
+        StaticType::Option(_) => {
+            Some("An Option isn't true or false: `x.is_some` says whether it holds a value")
+        }
+        _ => None,
+    }
 }

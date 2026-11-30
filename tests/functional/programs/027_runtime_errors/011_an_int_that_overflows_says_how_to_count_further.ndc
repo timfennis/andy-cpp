@@ -1,0 +1,3 @@
+// An Int operation that overflows says how a Number counts further.
+// expect-error: write one operand as a Number, as in `2n ^ 100`
+print(2 ^ 100);

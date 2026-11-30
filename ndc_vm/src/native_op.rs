@@ -3,7 +3,7 @@
 //! native runs the same code when it's called as a value, as tuple
 //! vectorisation does.
 
-use crate::error::VmError;
+use crate::error::{Help, VmError};
 use crate::value::{Object, Value};
 use std::cmp::Ordering;
 
@@ -263,7 +263,7 @@ fn int_operation(
     match (left, right) {
         (Value::Int(left), Value::Int(right)) => operation(*left, *right)
             .map(Value::Int)
-            .ok_or_else(|| VmError::native(integer_overflow(*left, operator, *right))),
+            .ok_or_else(|| integer_overflow(*left, operator, *right)),
         (Value::Int(_), other) | (other, _) => {
             Err(wrong_operand("Int", &other.diagnostic_type().to_string()))
         }
@@ -293,9 +293,23 @@ fn wrong_operand(expected: &str, got: &str) -> VmError {
 }
 
 /// What an `Int` operation that overflows, or has no result, fails with:
-/// `integer operation overflowed or is undefined: 9223372036854775807 + 1`.
+/// `integer operation overflowed or is undefined: 9223372036854775807 + 1`,
+/// with help that says how to count past an `Int`.
 #[cold]
 #[inline(never)]
-pub fn integer_overflow(left: i64, operator: &str, right: i64) -> String {
-    format!("integer operation overflowed or is undefined: {left} {operator} {right}")
+pub fn integer_overflow(left: i64, operator: &str, right: i64) -> VmError {
+    VmError::native(format!(
+        "integer operation overflowed or is undefined: {left} {operator} {right}"
+    ))
+    .with_help(&INTEGERS_OF_ANY_SIZE)
 }
+
+/// The help of an error about an `Int` operation that overflows.
+static INTEGERS_OF_ANY_SIZE: Help = Help(
+    "An Int holds 64 bits. A Number holds integers of any size: write one operand as a Number, as in `2n ^ 100` or `Number(x) * y`",
+);
+
+/// The help of an error about a `sum` or `product` of `Int`s that overflows.
+pub static AGGREGATES_OF_ANY_SIZE: Help = Help(
+    "An Int holds 64 bits. A Number holds integers of any size: make the elements Numbers, as in `xs.map(Number).product`",
+);

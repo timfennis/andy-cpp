@@ -518,7 +518,12 @@ fn try_vm_return_type(ty: &syn::Type) -> Option<(TokenStream, TokenStream)> {
         let (inner_code, inner_type) = try_vm_return_inner(inner)?;
         return Some((
             quote! {
-                let result = result.map_err(|e| ndc_vm::error::VmError::native(e.to_string()))?;
+                // An error of the program, from a function the native
+                // called, keeps its help; the VM gives it the native's span.
+                let result = result.map_err(|e| match ::anyhow::Error::from(e).downcast::<ndc_vm::error::VmError>() {
+                    Ok(error) => ndc_vm::error::VmError { span: None, ..error },
+                    Err(e) => ndc_vm::error::VmError::native(e.to_string()),
+                })?;
                 #inner_code
             },
             inner_type,
