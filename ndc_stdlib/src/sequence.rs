@@ -1329,12 +1329,24 @@ pub mod extra {
             "<..A, ..B>((..A), (..B)) -> (..A, ..B)",
             move || NativeFunc::Simple(Box::new(concatenate)),
         ));
-        // Each length of the sequences zipped, up to twelve, gets its own
-        // overload, as Rust's standard library does for tuples.
-        const LONGEST: usize = 12;
-        let names = |count: usize| {
-            ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"][..count].to_vec()
-        };
+        // A signature can't say "the elements of `(..A)` backwards", so each
+        // length of tuple reversed, up to twelve, gets its own overload, as
+        // each length zipped does below.
+        for length in 2..=LONGEST {
+            let names = names(length);
+            let backwards = names.iter().rev().copied().collect::<Vec<_>>();
+            env.declare_global_fn(NativeSpec::with_signature(
+                "reversed",
+                "Returns a tuple of the elements of a tuple in reverse order: `(1, \"a\").reversed` gives `(\"a\", 1)`.",
+                format!(
+                    "<{}>(({})) -> ({})",
+                    names.join(", "),
+                    names.join(", "),
+                    backwards.join(", ")
+                ),
+                move || NativeFunc::Simple(Box::new(reverse)),
+            ));
+        }
         // Two or more sequences zip into tuples of their elements.
         for length in 2..=LONGEST {
             let names = names(length);
@@ -1354,6 +1366,27 @@ pub mod extra {
                 move || NativeFunc::Simple(Box::new(zip)),
             ));
         }
+    }
+
+    /// The longest tuple a native that needs one overload per length takes or
+    /// gives, as Rust's standard library implements its traits for tuples of
+    /// up to twelve elements.
+    const LONGEST: usize = 12;
+
+    /// The first `count` type parameters, `A` to `L`.
+    fn names(count: usize) -> Vec<&'static str> {
+        ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"][..count].to_vec()
+    }
+
+    /// The tuple in `args` with its elements in reverse order.
+    fn reverse(args: &[Value]) -> Result<Value, VmError> {
+        let [Value::Object(object)] = args else {
+            return Err(VmError::native("expected one tuple"));
+        };
+        let Object::Tuple(values) = object.as_ref() else {
+            return Err(VmError::native("expected a tuple"));
+        };
+        Ok(Value::tuple(values.iter().rev().cloned().collect()))
     }
 
     const ZIP_DOCUMENTATION: &str = "Zips two or more sequences together into a list of tuples. The result length is the minimum length of the inputs.";
