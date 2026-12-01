@@ -1,0 +1,6 @@
+let xs = [3, 1, 2];
+xs.sort_by_key(fn(x) {
+    xs.push(0);
+    x
+});
+// expect-error: the list changed while `sort_by_key` sorted it

@@ -1,0 +1,9 @@
+let words = ["ccc", "a", "dd", "bb"];
+print(words.sorted_by_key(len));
+print(words.sorted_by_key(fn(word) => (word.len, word)));
+print(%{3, 1, 2}.sorted_by_key(fn(x) => -x));
+print(words);
+// expect-output: ["a","dd","bb","ccc"]
+// expect-output: ["a","bb","dd","ccc"]
+// expect-output: [3,2,1]
+// expect-output: ["ccc","a","dd","bb"]

@@ -22,9 +22,9 @@ use ndc_vm::VmCallable;
 use ndc_vm::value::{Object, Value};
 use std::cmp::Ordering;
 
-pub(crate) fn try_sort_by<E>(
-    v: &mut [Value],
-    cmp: impl Fn(&Value, &Value) -> Result<Ordering, E>,
+pub(crate) fn try_sort_by<T, E>(
+    v: &mut [T],
+    mut cmp: impl FnMut(&T, &T) -> Result<Ordering, E>,
 ) -> Result<(), E> {
     let mut ret = Ok(());
     v.sort_by(|left, right| {
@@ -302,28 +302,41 @@ mod inner {
     #[function(signature = "<T>([T], fn(T, T) -> Float)")]
     #[function(signature = "<T>([T], fn(T, T) -> Number)")]
     pub fn sort_by(list: Value, comp: &mut VmCallable<'_>) -> anyhow::Result<()> {
-        sort_with(&list, comp)
+        sort_with(&list, "sort_by", |values| sort_values(values, comp))
     }
 
-    /// Sorts the list `list` in place by what `comp` says of each pair of
-    /// elements. The comparator is the program's code, which may use the
-    /// list, so it sorts a copy of the elements, with no borrow of the list
-    /// held while the comparator runs, and puts them back after. A
-    /// comparator that changed the list meanwhile is an error, as the order
+    /// Sorts the list in place by the key the function gives each element, smallest key first.
+    /// Elements with equal keys keep their order, and the function runs once per element:
+    /// `counts.sort_by_key(fn(pair) => -pair[1])` puts the pair with the highest count first.
+    #[function(signature = "<T, U>([T], fn(T) -> U)")]
+    pub fn sort_by_key(list: Value, key: &mut VmCallable<'_>) -> anyhow::Result<()> {
+        sort_with(&list, "sort_by_key", |values| {
+            sort_values_by_key(values, key)
+        })
+    }
+
+    /// Sorts the list `list` in place with `sort`, which runs the program's
+    /// code, which may use the list. So `sort` gets a copy of the elements,
+    /// with no borrow of the list held while it runs, and they're put back
+    /// after. Code that changed the list meanwhile is an error, as the order
     /// it said was for elements the list doesn't hold any more.
-    fn sort_with(list: &Value, comp: &mut VmCallable<'_>) -> anyhow::Result<()> {
+    fn sort_with(
+        list: &Value,
+        name: &str,
+        sort: impl FnOnce(&mut Vec<Value>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let Value::Object(object) = list else {
-            return Err(anyhow::anyhow!("sort_by takes a list"));
+            return Err(anyhow::anyhow!("{name} takes a list"));
         };
         let Object::List(cell) = object.as_ref() else {
-            return Err(anyhow::anyhow!("sort_by takes a list"));
+            return Err(anyhow::anyhow!("{name} takes a list"));
         };
         let original = cell
             .try_borrow()
             .map_err(|_in_use| anyhow::anyhow!("the list is being changed"))?
             .clone();
         let mut sorted = original.clone();
-        sort_values(&mut sorted, comp)?;
+        sort(&mut sorted)?;
         let mut current = cell
             .try_borrow_mut()
             .map_err(|_in_use| anyhow::anyhow!("the list is in use"))?;
@@ -333,9 +346,7 @@ mod inner {
                 .zip(&original)
                 .any(|(now, before)| !is_the_same(now, before))
         {
-            return Err(anyhow::anyhow!(
-                "the list changed while `sort_by` sorted it"
-            ));
+            return Err(anyhow::anyhow!("the list changed while `{name}` sorted it"));
         }
         *current = sorted;
         Ok(())
@@ -383,6 +394,21 @@ mod inner {
         Ok(())
     }
 
+    /// Sorts `values` by the key `key` gives each of them, calling it once
+    /// per value, and keeps the order of values with equal keys.
+    fn sort_values_by_key(values: &mut Vec<Value>, key: &mut VmCallable<'_>) -> anyhow::Result<()> {
+        let mut keyed = values
+            .drain(..)
+            .map(|value| Ok((key.call(std::slice::from_ref(&value))?, value)))
+            .collect::<Result<Vec<_>, ndc_vm::VmError>>()
+            .map_err(|e| anyhow!(e))?;
+        try_sort_by(&mut keyed, |(a, _), (b, _)| {
+            a.try_cmp(b).map_err(|e: String| anyhow!(e))
+        })?;
+        values.extend(keyed.into_iter().map(|(_, value)| value));
+        Ok(())
+    }
+
     /// Returns a sorted copy of the input sequence as a list.
     #[function(signature = "<T>(Iterable<T>) -> [T]")]
     pub fn sorted(seq: Value) -> anyhow::Result<Value> {
@@ -411,6 +437,19 @@ mod inner {
             .ok_or_else(|| anyhow!("sorted_by requires a sequence"))?
             .collect();
         sort_values(&mut list, comp)?;
+        Ok(Value::list(list))
+    }
+
+    /// Returns the elements of the sequence as a list sorted by the key the function gives each
+    /// element, smallest key first. Elements with equal keys keep their order, and the function
+    /// runs once per element: `words.sorted_by_key(len)` gives the words shortest first.
+    #[function(signature = "<T, U>(Iterable<T>, fn(T) -> U) -> [T]")]
+    pub fn sorted_by_key(seq: Value, key: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        let mut list: Vec<Value> = seq
+            .iter()
+            .ok_or_else(|| anyhow!("sorted_by_key requires a sequence"))?
+            .collect();
+        sort_values_by_key(&mut list, key)?;
         Ok(Value::list(list))
     }
 
