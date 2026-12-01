@@ -1,0 +1,9 @@
+// The key function runs once per element, and elements with equal keys keep their order.
+let counts = [("b", 2), ("a", 3), ("c", 2), ("d", 1)];
+let calls = 0;
+counts.sort_by_key(fn(pair) {
+    calls += 1;
+    -pair[1]
+});
+print(counts, calls);
+// expect-output: [("a",3),("b",2),("c",2),("d",1)] 4

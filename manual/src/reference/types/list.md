@@ -76,6 +76,23 @@ print(numbers.last(fn(x) => x % 2 == 0));          // 8
 print(numbers.first?(fn(x) => x > 10), [].last?);  // None None
 ```
 
+## Sorting
+
+`sort` sorts a list in place, and `sorted` gives a sorted copy of a list (or any sequence). To sort by something about each element, give `sort_by_key` or `sorted_by_key` a function that returns that key. The smallest key comes first, and elements with equal keys keep their order:
+
+```ndc
+let words = ["pear", "fig", "banana", "kiwi"];
+print(words.sorted);                           // ["banana","fig","kiwi","pear"]
+print(words.sorted_by_key(len));               // ["fig","pear","kiwi","banana"]
+print(words.sorted_by_key(fn(w) => -w.len));   // ["banana","pear","kiwi","fig"]
+
+let scores = [("ann", 7), ("bob", 9), ("cid", 7)];
+scores.sort_by_key(fn(score) => -score[1]);
+print(scores);                                 // [("bob",9),("ann",7),("cid",7)]
+```
+
+A tuple as the key sorts by its first element, then its second, and so on. `sort_by` and `sorted_by` take a function that compares two elements instead, returning a number as `<=>` does.
+
 ## Runs
 
 `chunk_by` splits a list (or any sequence) into runs of equal neighbours, and with a function, into runs of neighbours the function gives `true` for:
