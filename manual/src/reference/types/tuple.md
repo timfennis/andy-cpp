@@ -36,6 +36,14 @@ Create a 1-element tuple by adding a trailing comma:
 print((1,).len());  // 1
 ```
 
+`reversed` gives a new tuple of the elements in reverse order, each with its own type. It takes tuples of 2 to 12 elements:
+
+```ndc
+let (count, word) = ("apple", 3).reversed;
+print(count, word);                          // 3 apple
+print([(1, "x"), (2, "y")].map(reversed));   // [("x",1),("y",2)]
+```
+
 ## Operators
 
 Like lists, tuples support `++`, `in`, `not in`, `==`, `!=`, `<>` and the comparisons `<`, `<=`, `>` and `>=`.

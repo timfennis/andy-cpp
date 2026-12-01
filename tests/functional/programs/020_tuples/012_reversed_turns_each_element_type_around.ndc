@@ -1,0 +1,12 @@
+// Each element keeps its own type, so the reversed tuple can be destructured
+// and annotated with the types in the new order.
+let t = (1, "a", 2.5);
+let (x, y, z): (Float, String, Int) = t.reversed;
+print(x, y, z);
+print((1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).reversed);
+print([(1, "x"), (2, "y")].map(reversed));
+print(t);
+// expect-output: 2.5 a 1
+// expect-output: (12,11,10,9,8,7,6,5,4,3,2,1)
+// expect-output: [("x",1),("y",2)]
+// expect-output: (1,"a",2.5)
