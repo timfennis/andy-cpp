@@ -817,7 +817,7 @@ where
 #[inline(never)]
 fn not_of_mode(mode: NumericMode, value: &Value) -> ! {
     unreachable!(
-        "internal error: the signature promised {}, but it got {}",
+        "the signature promised {}, but it got {}",
         mode.static_type(),
         value.static_type()
     )
@@ -1220,10 +1220,10 @@ fn parse_int_in_base(text: &Value, base: &Value) -> Result<i64, VmError> {
         .filter(|radix| (2..=36).contains(radix))
         .ok_or_else(|| VmError::native(format!("a base is from 2 to 36, not {base}")))?;
     let Value::Object(object) = text else {
-        unreachable!("internal error: the signature promised a String");
+        unreachable!("the signature promised a String");
     };
     let Object::String(text) = object.as_ref() else {
-        unreachable!("internal error: the signature promised a String");
+        unreachable!("the signature promised a String");
     };
     let text = text.borrow();
     i64::from_str_radix(&text, radix).map_err(|err| {

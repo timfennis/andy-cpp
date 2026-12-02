@@ -338,9 +338,7 @@ impl Calls for NoCalls {
     }
 
     fn test(&mut self, _predicate: &Function, _value: &Value) -> Result<bool, VmError> {
-        unreachable!(
-            "internal error: a lazy sequence whose steps call functions is read with the VM"
-        )
+        unreachable!("a lazy sequence whose steps call functions is read with the VM")
     }
 }
 

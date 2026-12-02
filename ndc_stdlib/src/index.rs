@@ -360,10 +360,7 @@ fn vm_get_at_index_simple(container: &Value, index_value: &Value) -> Result<Valu
 /// Their signatures say what `container` and `rhs` are.
 fn vm_set_at_index(container: &Value, index_value: &Value, rhs: Value) -> Result<(), VmError> {
     let unexpected = |value: &Value| -> ! {
-        unreachable!(
-            "internal error: the signatures of `[]=` don't take {}",
-            value.static_type()
-        )
+        unreachable!("the signatures of `[]=` don't take {}", value.static_type())
     };
     let (Value::Object(obj), Some(size)) = (container, vm_sequence_length(container)) else {
         unexpected(container)

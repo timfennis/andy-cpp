@@ -515,7 +515,7 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
 fn lazy_of(value: &Value) -> Lazy {
     Lazy::new(value.clone()).unwrap_or_else(|| {
         unreachable!(
-            "internal error: the signature promised a sequence, but it got {}",
+            "the signature promised a sequence, but it got {}",
             value.static_type()
         )
     })
@@ -532,7 +532,7 @@ fn function_of(value: &Value) -> Function {
             function.clone()
         }
         _ => unreachable!(
-            "internal error: the signature promised a function, but it got {}",
+            "the signature promised a function, but it got {}",
             value.static_type()
         ),
     }
@@ -543,7 +543,7 @@ fn function_of(value: &Value) -> Function {
 fn count_of(name: &str, value: &Value) -> Result<usize, VmError> {
     let Value::Int(n) = value else {
         unreachable!(
-            "internal error: the signature of {name} promised an Int, but it got {}",
+            "the signature of {name} promised an Int, but it got {}",
             value.static_type()
         )
     };

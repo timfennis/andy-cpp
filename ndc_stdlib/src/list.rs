@@ -235,7 +235,7 @@ pub mod ops {
             return (object, elements);
         }
         unreachable!(
-            "internal error: the signature promised a list, but it got {}",
+            "the signature promised a list, but it got {}",
             value.static_type()
         )
     }

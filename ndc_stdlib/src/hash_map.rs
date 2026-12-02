@@ -16,7 +16,7 @@ fn map_parts(value: &Value) -> (&RefCell<Entries>, &Option<MapDefault>) {
         return (entries, default);
     }
     unreachable!(
-        "internal error: the signature promised a map, but it got {}",
+        "the signature promised a map, but it got {}",
         value.static_type()
     )
 }

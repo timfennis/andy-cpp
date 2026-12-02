@@ -321,10 +321,10 @@ mod inner {
     ) -> anyhow::Result<()> {
         // The signature says it's a list.
         let Value::Object(object) = list else {
-            unreachable!("internal error: {name} takes a list");
+            unreachable!("{name} takes a list");
         };
         let Object::List(cell) = object.as_ref() else {
-            unreachable!("internal error: {name} takes a list");
+            unreachable!("{name} takes a list");
         };
         let original = cell
             .try_borrow()
@@ -967,7 +967,7 @@ mod inner {
 fn size(seq: &Value) -> u128 {
     let unknown = || -> ! {
         unreachable!(
-            "internal error: the signatures of `len` and `is_empty` don't take {}",
+            "the signatures of `len` and `is_empty` don't take {}",
             seq.static_type()
         )
     };
@@ -1199,7 +1199,7 @@ pub mod extra {
         match value {
             Value::Object(object) if let Object::Tuple(values) = object.as_ref() => values,
             _ => unreachable!(
-                "internal error: a tuple's signature promised a tuple, but it got {}",
+                "a tuple's signature promised a tuple, but it got {}",
                 value.static_type()
             ),
         }

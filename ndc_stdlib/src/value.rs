@@ -13,7 +13,7 @@ mod inner {
                 f.documentation().unwrap_or("").to_string()
             }
             _ => unreachable!(
-                "internal error: the signature of docs promised a function, but it got {}",
+                "the signature of docs promised a function, but it got {}",
                 value.static_type()
             ),
         }
@@ -94,7 +94,7 @@ fn contents(option: &Value) -> Option<Value> {
         Value::None => None,
         Value::Object(object) if let Object::Some(inner) = object.as_ref() => Some(inner.clone()),
         _ => unreachable!(
-            "internal error: the signature promised an Option, but it got {}",
+            "the signature promised an Option, but it got {}",
             option.static_type()
         ),
     }
