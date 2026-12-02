@@ -489,24 +489,20 @@ impl Vm {
                         }
                     }
                     Instr::AddFloat { dst, left, right } => {
-                        if let Err(error) = binary(regs, NativeOp::AddFloat, dst, left, right) {
-                            break Exit::Error(error);
-                        }
+                        regs[dst.index()] =
+                            NativeOp::AddFloat.float(&regs[left.index()], &regs[right.index()]);
                     }
                     Instr::SubFloat { dst, left, right } => {
-                        if let Err(error) = binary(regs, NativeOp::SubFloat, dst, left, right) {
-                            break Exit::Error(error);
-                        }
+                        regs[dst.index()] =
+                            NativeOp::SubFloat.float(&regs[left.index()], &regs[right.index()]);
                     }
                     Instr::MulFloat { dst, left, right } => {
-                        if let Err(error) = binary(regs, NativeOp::MulFloat, dst, left, right) {
-                            break Exit::Error(error);
-                        }
+                        regs[dst.index()] =
+                            NativeOp::MulFloat.float(&regs[left.index()], &regs[right.index()]);
                     }
                     Instr::DivFloat { dst, left, right } => {
-                        if let Err(error) = binary(regs, NativeOp::DivFloat, dst, left, right) {
-                            break Exit::Error(error);
-                        }
+                        regs[dst.index()] =
+                            NativeOp::DivFloat.float(&regs[left.index()], &regs[right.index()]);
                     }
                     Instr::Less { dst, left, right } => {
                         let value = match (&regs[left.index()], &regs[right.index()]) {
@@ -586,14 +582,10 @@ impl Vm {
                         }
                     }
                     Instr::NegFloat { dst, src } => {
-                        if let Err(error) = unary(regs, NativeOp::NegFloat, dst, src) {
-                            break Exit::Error(error);
-                        }
+                        regs[dst.index()] = NativeOp::NegFloat.infallible_unary(&regs[src.index()]);
                     }
                     Instr::Not { dst, src } => {
-                        if let Err(error) = unary(regs, NativeOp::Not, dst, src) {
-                            break Exit::Error(error);
-                        }
+                        regs[dst.index()] = NativeOp::Not.infallible_unary(&regs[src.index()]);
                     }
                     Instr::AddIntI { dst, left, imm } => {
                         let value = match &regs[left.index()] {
@@ -755,12 +747,12 @@ impl Vm {
                     Instr::JumpIfFalse { cond, offset } => match &regs[cond.index()] {
                         Value::Bool(true) => {}
                         Value::Bool(false) => ip = ip.wrapping_add_signed(offset as isize),
-                        value => break Exit::Error(VmError::native(not_a_bool(value))),
+                        _ => unreachable!("a condition is a Bool"),
                     },
                     Instr::JumpIfTrue { cond, offset } => match &regs[cond.index()] {
                         Value::Bool(true) => ip = ip.wrapping_add_signed(offset as isize),
                         Value::Bool(false) => {}
-                        value => break Exit::Error(VmError::native(not_a_bool(value))),
+                        _ => unreachable!("a condition is a Bool"),
                     },
                     Instr::Call { base, args } => break Exit::Call { base, args },
                     Instr::CallVec { base, args } => break Exit::CallVec { base, args },
@@ -834,35 +826,23 @@ impl Vm {
                     Instr::ListPush { list, src } => list_push(regs, list, src),
                     Instr::MapInsert { map, key, value } => map_insert(regs, map, key, value),
                     Instr::MakeRange { dst, start, end } => {
-                        match make_range(&regs[start.index()], Some(&regs[end.index()]), false) {
-                            Ok(range) => regs[dst.index()] = range,
-                            Err(message) => break Exit::Error(VmError::native(message)),
-                        }
+                        regs[dst.index()] =
+                            make_range(&regs[start.index()], Some(&regs[end.index()]), false);
                     }
                     Instr::MakeRangeInclusive { dst, start, end } => {
-                        match make_range(&regs[start.index()], Some(&regs[end.index()]), true) {
-                            Ok(range) => regs[dst.index()] = range,
-                            Err(message) => break Exit::Error(VmError::native(message)),
-                        }
+                        regs[dst.index()] =
+                            make_range(&regs[start.index()], Some(&regs[end.index()]), true);
                     }
                     Instr::MakeRangeFrom { dst, start } => {
-                        match make_range(&regs[start.index()], None, false) {
-                            Ok(range) => regs[dst.index()] = range,
-                            Err(message) => break Exit::Error(VmError::native(message)),
-                        }
+                        regs[dst.index()] = make_range(&regs[start.index()], None, false);
                     }
                     Instr::TupleIndex { dst, src, index } => {
                         let (src, dst, index) = (src.index(), dst.index(), i64::from(index));
-                        let result = if src == dst {
-                            tuple_element(&regs[src], index)
-                                .cloned()
-                                .map(|element| regs[dst] = element)
+                        if src == dst {
+                            regs[dst] = tuple_element(&regs[src], index).clone();
                         } else {
                             let (tuple, out) = read_and_write(regs, src, dst);
-                            tuple_element(tuple, index).map(|element| out.clone_from(element))
-                        };
-                        if let Err(message) = result {
-                            break Exit::Error(VmError::native(message));
+                            out.clone_from(tuple_element(tuple, index));
                         }
                     }
                     Instr::ListIndex { dst, list, index } => {
@@ -896,23 +876,14 @@ impl Vm {
                     }
                     Instr::GetIterator { dst, src } => {
                         let src = &regs[src.index()];
-                        let iterated = if is_list_or_tuple(src) {
-                            Ok(src.clone())
+                        regs[dst.index()] = if is_list_or_tuple(src) {
+                            src.clone()
                         } else {
                             iterator_of(src)
                         };
-                        match iterated {
-                            Ok(iterated) => {
-                                regs[dst.index()] = iterated;
-                                regs[dst.index() + 1] = Value::Int(0);
-                            }
-                            Err(message) => break Exit::Error(VmError::native(message)),
-                        }
+                        regs[dst.index() + 1] = Value::Int(0);
                     }
-                    Instr::Keys { dst, src } => match keys_of(&regs[src.index()]) {
-                        Ok(keys) => regs[dst.index()] = keys,
-                        Err(message) => break Exit::Error(VmError::native(message)),
-                    },
+                    Instr::Keys { dst, src } => regs[dst.index()] = keys_of(&regs[src.index()]),
                     Instr::IterNext { iter, dst, offset } => {
                         let (iter, position) = (iter.index(), iter.index() + 1);
                         // A position is never negative.
@@ -957,9 +928,7 @@ impl Vm {
                         }
                     }
                     Instr::ForRange { counter, inclusive } => {
-                        if let Err(message) = start_range(regs, counter.index(), inclusive) {
-                            break Exit::Error(VmError::native(message));
-                        }
+                        start_range(regs, counter.index(), inclusive);
                     }
                     Instr::ForRangeNext {
                         counter,
@@ -1119,9 +1088,9 @@ impl Vm {
                     return self.enter_frame(function, closure, callee, None);
                 }
                 Object::Function(function) => function.clone(),
-                other => return Err(unable_to_invoke(&other.static_type())),
+                _ => unreachable!("a callee register holds a function"),
             },
-            other => return Err(unable_to_invoke(&other.static_type())),
+            _ => unreachable!("a callee register holds a function"),
         };
         self.dispatch_call(function, callee, args, None)
     }
@@ -1415,35 +1384,25 @@ impl Vm {
 }
 
 /// Writes the `out.len()` elements of `value` to `out`, in order, or says
-/// why it can't: `(1, 2)` unpacks into two values, but not into three.
+/// why it can't: `[1, 2]` unpacks into two values, but not into three. A
+/// tuple has as many elements as there are values.
 #[inline(never)]
 fn unpack_into(value: &Value, out: &mut [Value]) -> Result<(), String> {
     let size = out.len();
     let Value::Object(obj) = value else {
-        return Err("cannot unpack: expected a list, tuple, or string".to_string());
+        unreachable!("what's unpacked is a container");
     };
     match obj.as_ref() {
-        Object::List(_) | Object::Tuple(_) => {
-            let type_name = match obj.as_ref() {
-                Object::List(_) => "list",
-                Object::Tuple(_) => "tuple",
-                _ => unreachable!(),
-            };
-            let len = match obj.as_ref() {
-                Object::List(seq) => seq.borrow().len(),
-                Object::Tuple(seq) => seq.len(),
-                _ => unreachable!(),
-            };
-            if len != size {
+        Object::Tuple(seq) => out.clone_from_slice(seq),
+        Object::List(seq) => {
+            let seq = seq.borrow();
+            if seq.len() != size {
                 return Err(format!(
-                    "cannot unpack a {type_name} of length {len} into {size} variables",
+                    "cannot unpack a list of length {} into {size} variables",
+                    seq.len()
                 ));
             }
-            match obj.as_ref() {
-                Object::List(seq) => out.clone_from_slice(&seq.borrow()),
-                Object::Tuple(seq) => out.clone_from_slice(seq),
-                _ => unreachable!(),
-            }
+            out.clone_from_slice(&seq);
         }
         Object::String(s) => {
             let s = s.borrow();
@@ -1467,12 +1426,9 @@ fn unpack_into(value: &Value, out: &mut [Value]) -> Result<(), String> {
         // A deque, heap or range unpacks the elements it gives, one past
         // the variables at most, as a range without an end doesn't end.
         _ => {
-            let Some(iter) = value.iter() else {
-                return Err(
-                    "cannot unpack: expected a list, tuple, string, deque, heap or range"
-                        .to_string(),
-                );
-            };
+            let iter = value
+                .iter()
+                .expect("internal error: what's unpacked is a container");
             let elements: Vec<Value> = iter.take(size + 1).collect();
             if elements.len() != size {
                 return Err(if elements.len() > size {
@@ -1511,27 +1467,21 @@ fn read_and_write(regs: &mut [Value; WINDOW], read: usize, write: usize) -> (&Va
 /// first value, or `None` if it has none, and its last. It runs once per
 /// loop, so it stays out of the dispatch loop's code.
 #[inline(never)]
-fn start_range(regs: &mut [Value; WINDOW], counter: usize, inclusive: bool) -> Result<(), String> {
+fn start_range(regs: &mut [Value; WINDOW], counter: usize, inclusive: bool) {
     if let Value::Object(object) = &regs[counter] {
         let bounds = match object.as_ref() {
             Object::Range(range) => range.bounds(),
             Object::RangeFrom(start) => Some((*start, i64::MAX)),
-            _ => return Err(bad_range_bound(&regs[counter])),
+            _ => unreachable!("ForRange counts over a range"),
         };
         (regs[counter], regs[counter + 1]) = match bounds {
             Some((first, last)) => (Value::Int(first), Value::Int(last)),
             None => (Value::None, Value::None),
         };
-        return Ok(());
+        return;
     }
-    let (start, end) = (&regs[counter], &regs[counter + 1]);
-    let (&Value::Int(start), &Value::Int(end)) = (start, end) else {
-        let bad = if matches!(end, Value::Int(_)) {
-            start
-        } else {
-            end
-        };
-        return Err(bad_range_bound(bad));
+    let (&Value::Int(start), &Value::Int(end)) = (&regs[counter], &regs[counter + 1]) else {
+        unreachable!("the bounds of a range are Ints");
     };
     let last = if inclusive {
         Some(end)
@@ -1542,7 +1492,6 @@ fn start_range(regs: &mut [Value; WINDOW], counter: usize, inclusive: bool) -> R
         Some(last) => (Value::Int(start), Value::Int(last)),
         None => (Value::None, Value::Int(end)),
     };
-    Ok(())
 }
 
 /// Whether `value` is a list or tuple, which `IterNext` iterates over in
@@ -1556,18 +1505,16 @@ fn is_list_or_tuple(value: &Value) -> bool {
 /// functions, and a cursor at its start that runs on the VM if it's a lazy
 /// sequence whose steps do.
 #[inline(never)]
-fn iterator_of(value: &Value) -> Result<Value, String> {
+fn iterator_of(value: &Value) -> Value {
     if let Some(cursor) = value.iter() {
-        return Ok(Value::Object(Rc::new(Object::Cursor(Rc::new(
-            RefCell::new(cursor),
-        )))));
+        return Value::Object(Rc::new(Object::Cursor(Rc::new(RefCell::new(cursor)))));
     }
     match value {
         Value::Object(object) if let Object::Lazy(lazy) = object.as_ref() => {
             let cursor = Rc::new(RefCell::new(lazy.cursor()));
-            Ok(Value::Object(Rc::new(Object::LazyCursor(cursor))))
+            Value::Object(Rc::new(Object::LazyCursor(cursor)))
         }
-        _ => Err(format!("{} is not iterable", value.static_type())),
+        _ => unreachable!("what's iterated over is iterable"),
     }
 }
 
@@ -1575,14 +1522,9 @@ fn iterator_of(value: &Value) -> Result<Value, String> {
 /// as, which a loop or a native reads as it reads a map, without copying
 /// the keys first.
 #[inline(never)]
-fn keys_of(value: &Value) -> Result<Value, String> {
-    let keys = Lazy::keys(value.clone()).ok_or_else(|| {
-        format!(
-            "internal error: the keys of {} were taken as a set's",
-            value.static_type()
-        )
-    })?;
-    Ok(Value::Object(Rc::new(Object::Lazy(keys))))
+fn keys_of(value: &Value) -> Value {
+    let keys = Lazy::keys(value.clone()).expect("internal error: Keys's register holds a map");
+    Value::Object(Rc::new(Object::Lazy(keys)))
 }
 
 /// Find the broadcast-axis length for a vec call: the shared length of every
@@ -1666,39 +1608,20 @@ fn refused_arguments(arguments: &[Value]) -> VmError {
     ))
 }
 
-/// The analyser makes a condition a `Bool`; this is what a VM that's given
-/// something else says.
-#[cold]
-fn not_a_bool(value: &Value) -> String {
-    format!(
-        "mismatched types: expected Bool, found {}",
-        value.diagnostic_type()
-    )
-}
-
-/// The analyser makes a range bound an `Int`; this is what a VM that's
-/// given something else says.
-#[cold]
-fn bad_range_bound(value: &Value) -> String {
-    format!("range bounds must be Int, got {}", value.diagnostic_type())
-}
-
 /// The range from `start` to `end`, which includes `end` if `inclusive`,
 /// or which doesn't end without one: `1..4`, `1..=3`, `1..`. The bounds
-/// are `Int`s; `end` is checked first.
-fn make_range(start: &Value, end: Option<&Value>, inclusive: bool) -> Result<Value, String> {
-    let end = match end {
-        Some(Value::Int(end)) => Some(*end),
-        Some(end) => return Err(bad_range_bound(end)),
-        None => None,
-    };
+/// are `Int`s. It makes a range object, so it stays out of the dispatch
+/// loop's code, whose registers its allocation would take.
+#[inline(never)]
+fn make_range(start: &Value, end: Option<&Value>, inclusive: bool) -> Value {
     let Value::Int(start) = *start else {
-        return Err(bad_range_bound(start));
+        unreachable!("the bounds of a range are Ints");
     };
-    Ok(match end {
-        Some(end) => Value::range(Range::new(start, end, inclusive)),
+    match end {
+        Some(&Value::Int(end)) => Value::range(Range::new(start, end, inclusive)),
         None => Value::range_from(start),
-    })
+        Some(_) => unreachable!("the bounds of a range are Ints"),
+    }
 }
 
 /// Replaces `value` with `Some` of it, made the `target` as
@@ -1709,37 +1632,22 @@ fn try_cast_value(value: &mut Value, target: &StaticType) {
     *value = Value::option(taken.converted_to(target).ok());
 }
 
-/// The element of `tuple` at `index`, counting a negative index from the
-/// end: `-1` is the last element.
+/// The element of `tuple` at `index`, an index inside it, counting a
+/// negative index from the end: `-1` is the last element.
 #[inline(always)]
-fn tuple_element(tuple: &Value, index: i64) -> Result<&Value, String> {
-    if let Value::Object(object) = tuple
-        && let Object::Tuple(elements) = object.as_ref()
-    {
-        let position = if index < 0 {
-            elements.len().checked_sub(index.unsigned_abs() as usize)
-        } else {
-            usize::try_from(index).ok()
-        };
-        return match position.and_then(|position| elements.get(position)) {
-            Some(element) => Ok(element),
-            None => Err(tuple_index_out_of_bounds(index, elements.len())),
-        };
-    }
-    Err(cannot_index_into(tuple))
-}
-
-#[cold]
-fn cannot_index_into(value: &Value) -> String {
-    format!("cannot index into {}", value.static_type())
-}
-
-/// The analyser rejects an index written in the code that's outside the
-/// tuple; this is what a VM that's given one says.
-#[cold]
-fn tuple_index_out_of_bounds(index: i64, length: usize) -> String {
-    let plural = if length == 1 { "" } else { "s" };
-    format!("index {index} is out of bounds for a tuple of {length} element{plural}")
+fn tuple_element(tuple: &Value, index: i64) -> &Value {
+    let Value::Object(object) = tuple else {
+        unreachable!("TupleIndex's register holds a tuple");
+    };
+    let Object::Tuple(elements) = object.as_ref() else {
+        unreachable!("TupleIndex's register holds a tuple");
+    };
+    let position = if index < 0 {
+        elements.len() - index.unsigned_abs() as usize
+    } else {
+        index as usize
+    };
+    &elements[position]
 }
 
 /// Checks that `value` is a `target`, and makes it one: a function that may
@@ -1913,13 +1821,6 @@ fn take_all(registers: &mut [Value]) -> Vec<Value> {
         .collect()
 }
 
-/// What a call of something that isn't a function, of type `typ`, fails
-/// with.
-#[cold]
-fn unable_to_invoke(typ: &StaticType) -> VmError {
-    VmError::native(format!("Unable to invoke {typ} as a function."))
-}
-
 /// The native in global slot `slot`, where the compiler only writes a
 /// `CallNative` for a native.
 fn global_native(globals: &[Value], slot: usize) -> &Rc<NativeFunction> {
@@ -1958,7 +1859,7 @@ fn binary(
 
 /// What the binary `op` of the registers `left` and `right` fails with, when
 /// the instruction's own fast path couldn't do it: an `Int` operation that
-/// overflowed, or operands of the wrong type.
+/// overflowed.
 #[cold]
 #[inline(never)]
 fn binary_error(op: NativeOp, left: &Value, right: &Value) -> VmError {
@@ -2266,26 +2167,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_range_bound_that_isnt_an_int() {
-        let function = program(2, vec![], |b| {
-            load_int(b, Reg(0), 1);
-            let k = b.constant(Value::Bool(true));
-            emit(b, Instr::LoadK { dst: Reg(1), k });
-            emit(
-                b,
-                Instr::MakeRange {
-                    dst: Reg(0),
-                    start: Reg(1),
-                    end: Reg(1),
-                },
-            );
-            emit(b, Instr::Halt { src: Reg(0) });
-        });
-        let error = run(&Natives::default(), function).unwrap_err();
-        assert_eq!(&*error.message, "range bounds must be Int, got Bool");
-    }
-
     /// Sums the elements of two tuples with `GetIterator` and `IterNext`,
     /// each iterated over in its own register, with its position in the one
     /// after it, and each element read into a register below one tuple and
@@ -2359,23 +2240,6 @@ mod tests {
             run(&Natives::default(), function).unwrap(),
             tuple(&[4, 5, 6])
         );
-    }
-
-    #[test]
-    fn something_that_isnt_iterable() {
-        let function = program(2, vec![], |b| {
-            load_int(b, Reg(0), 3);
-            emit(
-                b,
-                Instr::GetIterator {
-                    dst: Reg(0),
-                    src: Reg(0),
-                },
-            );
-            emit(b, Instr::Halt { src: Reg(0) });
-        });
-        let error = run(&Natives::default(), function).unwrap_err();
-        assert_eq!(&*error.message, "Int is not iterable");
     }
 
     fn run(natives: &Natives, function: CompiledFunction) -> Result<Value, VmError> {
@@ -2473,30 +2337,5 @@ mod tests {
                 Value::Int(expected)
             );
         }
-    }
-
-    /// The analyser makes every condition a `Bool`, so no program gets
-    /// here.
-    #[test]
-    fn a_condition_that_isnt_a_bool() {
-        let function = program(1, vec![], |b| {
-            let end = b.label();
-            load_int(b, Reg(0), 1);
-            b.jump(
-                Instr::JumpIfFalse {
-                    cond: Reg(0),
-                    offset: 0,
-                },
-                end,
-                Span::synthetic(),
-            );
-            b.bind(end);
-            emit(b, Instr::Halt { src: Reg(0) });
-        });
-        let error = run(&Natives::default(), function).unwrap_err();
-        assert_eq!(
-            &*error.message,
-            "mismatched types: expected Bool, found Int"
-        );
     }
 }
