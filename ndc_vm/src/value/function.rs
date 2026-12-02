@@ -195,7 +195,7 @@ impl Function {
                 // A setter has no name an expression can use, so it's only
                 // called by a write, `p.x = v` or `p x= v`, with both.
                 let [receiver, value] = args else {
-                    unreachable!("internal error: a setter is called with a receiver and a value")
+                    unreachable!("a setter is called with a receiver and a value")
                 };
                 if let Value::Object(obj) = receiver
                     && let Object::Struct {
