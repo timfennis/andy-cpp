@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::process;
 use std::{fs, io::Write};
 
+mod crash;
 mod phase_timing;
 mod repl;
 
@@ -187,6 +188,7 @@ impl TryFrom<Command> for Action {
 }
 
 fn main() -> anyhow::Result<()> {
+    crash::report_panics_as_internal_errors();
     let cli = Cli::parse();
 
     let action: Action = cli.command.unwrap_or_default().try_into()?;
