@@ -24,7 +24,7 @@
 //! run of its body or guard.
 
 use crate::chunk::{Builder, Label};
-use crate::instr::{Instr, Reg, WINDOW};
+use crate::instr::{DefaultKind, Instr, Reg, WINDOW};
 use crate::native_op::NativeOp;
 use crate::value::{CompiledFunction, Function};
 use crate::{Natives, Value};
@@ -593,6 +593,23 @@ impl Compiler {
         self.instance_pick(|instance| instance.iterated_sets.get(&sequence))
             .is_some()
             || self.analysis.iterated_sets.contains(&sequence)
+    }
+
+    /// What the map default at `default` is: a function the map calls for
+    /// each missing key if the analyser found it to be one, as `fn() => []`
+    /// in `%{:fn() => []}`, and otherwise the value each missing key gets.
+    /// The instance being compiled adds the defaults its types make
+    /// functions, as for [`Self::iterates_set`].
+    fn default_kind(&self, default: NodeId) -> DefaultKind {
+        let made = self
+            .instance_pick(|instance| instance.default_functions.get(&default))
+            .is_some()
+            || self.analysis.default_functions.contains(&default);
+        if made {
+            DefaultKind::Make
+        } else {
+            DefaultKind::Value
+        }
     }
 
     fn compile_expr_inner(
@@ -2005,8 +2022,9 @@ impl Compiler {
             } => {
                 // The default is made once, before the loop.
                 let map = self.alloc_temp(span)?;
-                let has_default = default.is_some();
+                let mut default_kind = DefaultKind::None;
                 if let Some(default) = default {
+                    default_kind = self.default_kind(default.id);
                     let reg = self.alloc_temp(span)?;
                     self.compile_expr(*default, Dest::Reg(reg))?;
                     self.next_temp = map.index() + 1;
@@ -2019,7 +2037,7 @@ impl Compiler {
                         dst: map,
                         base,
                         pairs: 0,
-                        default: has_default,
+                        default: default_kind,
                     },
                     span,
                 );
@@ -2286,8 +2304,9 @@ impl Compiler {
         for (key, value) in values {
             self.compile_pair(key, value, span)?;
         }
-        let has_default = default.is_some();
+        let mut default_kind = DefaultKind::None;
         if let Some(default) = default {
+            default_kind = self.default_kind(default.id);
             let reg = self.alloc_temp(default.span)?;
             self.compile_expr(default, Dest::Reg(reg))?;
         }
@@ -2299,7 +2318,7 @@ impl Compiler {
                 dst,
                 base,
                 pairs,
-                default: has_default,
+                default: default_kind,
             },
             span,
         );

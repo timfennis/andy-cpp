@@ -29,12 +29,12 @@
 use crate::chunk::{ClosureCode, far_target};
 use crate::error::VmError;
 use crate::hash_map::HashMap;
-use crate::instr::{FAR, Instr, Reg, WINDOW};
+use crate::instr::{DefaultKind, FAR, Instr, Reg, WINDOW};
 use crate::io::{InputSource, OutputSink};
 use crate::memo::{MemoCache, MemoKey};
 use crate::native_op::{NativeOp, list_element, list_index_error, list_set};
 use crate::value::{
-    ClosureFunction, CompiledFunction, Function, NativeFunc, NativeFunction, Range,
+    ClosureFunction, CompiledFunction, Function, MapDefault, NativeFunc, NativeFunction, Range,
 };
 use crate::{Lazy, Natives, Object, Value};
 use ndc_analysis::CaptureSource;
@@ -1791,19 +1791,36 @@ fn capture_local(register: &mut Value) -> Rc<RefCell<Value>> {
 }
 
 /// A new map of the `pairs` keys and values from `base` on in `regs`, a key
-/// then its value, with the value after them as its default if it has a
-/// `default`. The registers are `None` afterwards.
+/// then its value, with the value after them as its default as `default`
+/// says. The registers are `None` afterwards.
 #[inline(never)]
-fn make_map(regs: &mut [Value; WINDOW], base: Reg, pairs: u16, default: bool) -> Value {
+fn make_map(regs: &mut [Value; WINDOW], base: Reg, pairs: u16, default: DefaultKind) -> Value {
     let pairs = usize::from(pairs);
-    let values = &mut regs[base.index()..base.index() + 2 * pairs + usize::from(default)];
+    let has_default = default != DefaultKind::None;
+    let values = &mut regs[base.index()..base.index() + 2 * pairs + usize::from(has_default)];
     let mut entries = HashMap::with_capacity_and_hasher(pairs, Default::default());
     for [key, value] in values[..2 * pairs].as_chunks_mut::<2>().0 {
         let key = std::mem::replace(key, Value::None);
         entries.insert(key, std::mem::replace(value, Value::None));
     }
 
-    let default = default.then(|| std::mem::replace(&mut values[2 * pairs], Value::None));
+    let default = match default {
+        DefaultKind::None => None,
+        DefaultKind::Value => Some(MapDefault::Value(std::mem::replace(
+            &mut values[2 * pairs],
+            Value::None,
+        ))),
+        DefaultKind::Make => {
+            let Value::Object(object) = std::mem::replace(&mut values[2 * pairs], Value::None)
+            else {
+                unreachable!("internal error: a map's default to call is a function");
+            };
+            let Object::Function(function) = object.as_ref() else {
+                unreachable!("internal error: a map's default to call is a function");
+            };
+            Some(MapDefault::Make(function.clone()))
+        }
+    };
     Value::Object(Rc::new(Object::map(entries, default)))
 }
 

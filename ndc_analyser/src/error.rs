@@ -411,6 +411,21 @@ impl AnalysisError {
         )
     }
 
+    /// A map default that's a function taking arguments, as in
+    /// `%{:fn(x: Int) => x + 1}`: a missing key calls the default with none.
+    pub(crate) fn map_default_takes_arguments(function: &StaticType, span: Span) -> Self {
+        Self {
+            label: Some(format!("this is {}", with_article(function))),
+            ..Self::new(
+                "a map's default function is called without arguments, but this one takes some",
+                span,
+            )
+        }
+        .with_help(
+            "a function default makes the value of each missing key and takes no arguments, as `fn() => []` in `%{:fn() => []}`",
+        )
+    }
+
     pub(crate) fn not_iterable(typ: &StaticType, span: Span) -> Self {
         Self {
             help_text: (*typ == StaticType::Any).then(|| cast_out_of_any("[Int]")),

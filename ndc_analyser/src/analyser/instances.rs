@@ -322,6 +322,7 @@ impl Analyser {
                 augmented_assignments: &mut picks.augmented_assignments,
                 cast_checks: &mut picks.cast_checks,
                 iterated_sets: &mut picks.iterated_sets,
+                default_functions: &mut picks.default_functions,
                 set_arguments: &mut picks.set_arguments,
             },
             None => PickTables {
@@ -331,6 +332,7 @@ impl Analyser {
                 augmented_assignments: &mut picks.augmented_assignments,
                 cast_checks: &mut picks.cast_checks,
                 iterated_sets: &mut picks.iterated_sets,
+                default_functions: &mut picks.default_functions,
                 set_arguments: &mut picks.set_arguments,
             },
         }
@@ -579,6 +581,8 @@ pub(super) struct PickTables<'a> {
     pub(super) cast_checks: &'a mut HashMap<NodeId, Option<StaticType>>,
     /// The sequences of loops that are sets.
     pub(super) iterated_sets: &'a mut HashSet<NodeId>,
+    /// The map defaults that are functions.
+    pub(super) default_functions: &'a mut HashSet<NodeId>,
     /// The positions of the arguments of each call that are sets passed for
     /// an `Iterable<T>`.
     pub(super) set_arguments: &'a mut HashMap<NodeId, Vec<usize>>,

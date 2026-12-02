@@ -1,0 +1,10 @@
+// A generic function's default is called for each missing key in the calls
+// that pass a function for it, making a new list each time, and is the value
+// itself in the calls that pass anything else.
+// expect-output: [1] [2] 5
+fn with_default(d) => %{:d};
+let lists = with_default(fn() => []);
+lists[1].push(1);
+lists[2].push(2);
+let fives = with_default(5);
+print(lists[1], lists[2], fives[0]);

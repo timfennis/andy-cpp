@@ -1,5 +1,5 @@
 use ndc_macros::export_module;
-use ndc_vm::value::{Object, Value};
+use ndc_vm::value::{MapDefault, Object, Value};
 
 #[export_module]
 mod inner {
@@ -25,7 +25,7 @@ mod inner {
 
         Ok(Value::Object(Rc::new(Object::map(
             entries,
-            Some(Value::Int(0)),
+            Some(MapDefault::Value(Value::Int(0))),
         ))))
     }
 }

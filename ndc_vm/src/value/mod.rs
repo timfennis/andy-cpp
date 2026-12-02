@@ -101,6 +101,21 @@ pub enum Value {
     Cell(Rc<RefCell<Self>>),
 }
 
+/// What a map gives a key it doesn't hold when it's read, which the map
+/// then holds under that key: the `0` of `%{:0}`, or a new list from
+/// `fn() => []` in `%{:fn() => []}`. The compiler picks which from the
+/// default's type.
+#[derive(Clone, Debug)]
+pub enum MapDefault {
+    /// The value every missing key gets, as `0` in `%{:0}`. A function here
+    /// is a value like any other and is never called: `d` in
+    /// `let d: Any = fn() => 1; %{:d}`.
+    Value(Value),
+    /// A function that takes no arguments, called for each missing key to
+    /// make its value, as `fn() => []` in `%{:fn() => []}`.
+    Make(Function),
+}
+
 #[derive(Clone)]
 pub enum Object {
     Some(Value),
@@ -109,7 +124,7 @@ pub enum Object {
     Tuple(Vec<Value>),
     Map {
         entries: RefCell<HashMap<Value, Value>>,
-        default: Option<Value>,
+        default: Option<MapDefault>,
     },
     Function(Function),
     Struct {
@@ -474,18 +489,21 @@ impl Value {
             StaticType::Map { key, value } => match self {
                 Self::Object(object) => match object.as_ref() {
                     Object::Map { entries, default } => {
-                        // A missing-key lookup inserts the default (or the
-                        // result of calling it), so the default must conform
-                        // to the value type as well. A default function's
-                        // results can't be verified without calling it.
+                        // A missing-key lookup inserts the default, or what
+                        // calling it makes, so that has to conform to the
+                        // value type as well: a function default's own type
+                        // has to say it returns one.
                         let default_conforms = match default {
                             None => true,
-                            Some(Self::Object(object))
-                                if matches!(object.as_ref(), Object::Function(_)) =>
-                            {
-                                matches!(value.as_ref(), StaticType::Any)
+                            Some(MapDefault::Value(default)) => {
+                                default.conforms_to_cached(value, cache)
                             }
-                            Some(default) => default.conforms_to_cached(value, cache),
+                            Some(MapDefault::Make(function)) => {
+                                function.fit(&StaticType::Function {
+                                    parameters: Some(Vec::new()),
+                                    return_type: value.clone(),
+                                }) == FunctionFit::Proven
+                            }
                         };
                         default_conforms
                             && entries.borrow().iter().all(|(entry_key, entry_value)| {
@@ -622,7 +640,7 @@ impl Object {
         Self::List(RefCell::new(values))
     }
 
-    pub fn map(entries: HashMap<Value, Value>, default: Option<Value>) -> Self {
+    pub fn map(entries: HashMap<Value, Value>, default: Option<MapDefault>) -> Self {
         Self::Map {
             entries: RefCell::new(entries),
             default,
@@ -687,9 +705,10 @@ impl Object {
             }
             (StaticType::Map { key, value }, Self::Map { entries, default }) => {
                 let entries = entries.get_mut();
-                let mut replaced = default
-                    .as_mut()
-                    .is_some_and(|default| default.unshare_with(value, copies));
+                let mut replaced = match default {
+                    Some(MapDefault::Value(default)) => default.unshare_with(value, copies),
+                    Some(MapDefault::Make(_)) | None => false,
+                };
                 if key.holds_a_mutable_container() {
                     // A key can't be changed in place, but a copy of one
                     // hashes as it did, so the map is made again.
@@ -785,7 +804,10 @@ impl Object {
             // The default can't change, so it's copied before the map. If it
             // leads back to the map, the map was copied along the way.
             Self::Map { entries, default } => {
-                let default = default.as_ref().map(|value| value.deep_copy_with(copies));
+                let default = default.as_ref().map(|default| match default {
+                    MapDefault::Value(value) => MapDefault::Value(value.deep_copy_with(copies)),
+                    MapDefault::Make(function) => MapDefault::Make(function.clone()),
+                });
                 if let Some(copy) = copies.get(&key) {
                     return Rc::clone(copy);
                 }

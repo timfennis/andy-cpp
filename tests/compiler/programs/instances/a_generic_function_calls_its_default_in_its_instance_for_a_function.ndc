@@ -1,0 +1,7 @@
+// A generic function's map default is called for each missing key in its
+// instance for a function (`MakeMap …, default fn`), and is the value itself
+// in its instance for an Int (`MakeMap …, default`).
+// compile: analysed
+fn with_default(d) => %{:d};
+with_default(fn() => []);
+with_default(5);

@@ -1,0 +1,7 @@
+// A default the program only knows as an `Any` is the value every missing key
+// gets, even when it holds a function: the map never calls it.
+// expect-output: -3
+let negate: Any = fn(x: Int) => -x;
+let m = %{:negate};
+let f = cast::<fn(Int) -> Int>(m[0]);
+print(f(3));

@@ -810,7 +810,7 @@ impl Analyser {
                     } => {
                         let typ = self.analyse_expr(default);
                         Some((
-                            self.constrain_default_value(typ, default.span),
+                            self.constrain_default_value(typ, default.id, default.span),
                             default.span,
                         ))
                     }
@@ -907,7 +907,8 @@ impl Analyser {
                 // default's own value.
                 if let Some(default) = default {
                     let default_type = self.analyse_expr(default);
-                    let default_type = self.constrain_default_value(default_type, default.span);
+                    let default_type =
+                        self.constrain_default_value(default_type, default.id, default.span);
                     held.push((None, default.span, default_type));
                 }
 
@@ -1091,16 +1092,6 @@ impl Analyser {
             self.copied_through = copied_through;
         }
         self.recheck_deferred_writes();
-    }
-
-    /// The type of the values a map default of type `default` produces. A
-    /// function default, as in `%{:fn() => []}`, is called for each missing
-    /// key, so the values are what it returns.
-    pub(super) fn default_value_type(default: StaticType) -> StaticType {
-        match default {
-            StaticType::Function { return_type, .. } => *return_type,
-            other => other,
-        }
     }
 
     /// Adds the value `value` of type `typ` that a function returns to
