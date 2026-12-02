@@ -65,7 +65,7 @@ The keys of a map share one type, and so do its values. To store values of diffe
 
 ## Default functions
 
-You can also specify the default value as a function. Andy C++ evaluates that function each time it needs a new value. Use this form when each missing key needs its own list.
+You can also specify the default value as a function that takes no arguments. Andy C++ calls that function each time it needs a new value. Use this form when each missing key needs its own list.
 
 ```ndc
 let dd = %{:fn() => []};

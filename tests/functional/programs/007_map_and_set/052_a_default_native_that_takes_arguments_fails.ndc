@@ -1,0 +1,5 @@
+// A native that takes arguments can't be a map's default function either: a
+// missing key would call it without any.
+// expect-error: the map's default function takes arguments
+let m = %{:lines};
+print(m["a"]);
