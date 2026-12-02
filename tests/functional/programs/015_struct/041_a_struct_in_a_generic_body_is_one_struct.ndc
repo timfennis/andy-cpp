@@ -1,0 +1,23 @@
+// A generic function's body is compiled once for each type it's called with,
+// here once for Int and once for Float, but a struct it declares is one
+// struct: what one call makes works with what another call makes.
+fn mk(x) {
+    let doubled = x + x;
+    struct P { a: Int }
+    let get = fn(p: P) => p.a;
+    let set = fn(p: P, v: Int) { p.a = v; };
+    (P(1), get, set)
+}
+
+let p1, g1, s1 = mk(1);
+let p2, g2, s2 = mk(2.5);
+
+print(g2(p1));
+// expect-output: 1
+print(p1 == p2);
+// expect-output: true
+s2(p1, 5);
+print(g1(p1));
+// expect-output: 5
+print([p1, p2].map(g2));
+// expect-output: [5,1]

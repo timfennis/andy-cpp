@@ -30,6 +30,7 @@ use crate::value::{CompiledFunction, Function};
 use crate::{Natives, Value};
 use ndc_analysis::{Analysis, Binding, Callee, Candidate, CaptureSource, Instance, ResolvedVar};
 use ndc_core::collections::{HashMap, HashSet};
+use ndc_core::r#struct::StructInfo;
 use ndc_core::{Intrinsic, NodeId, StaticType};
 use ndc_lexer::{NumericLiteral, Span};
 use ndc_parser::{
@@ -196,8 +197,25 @@ pub struct Session {
     analysis: Rc<Analysis>,
     /// The functions the lines declared in globals, by declaration.
     functions: HashMap<NodeId, DeclaredFunction>,
-    /// As [`Compiler::prototypes`], for every line so far.
-    prototypes: Rc<RefCell<HashMap<NodeId, Rc<CompiledFunction>>>>,
+    /// As [`Compiler::declared`], for every line so far.
+    declared: Rc<RefCell<Declared>>,
+}
+
+/// What compiling a declaration makes that stays one thing wherever the
+/// declaration is compiled: in each instance of a generic function whose
+/// body declares it, and on each REPL line that makes such an instance.
+#[derive(Default)]
+struct Declared {
+    /// The functions compiled the same wherever they're declared, by
+    /// declaration: outside of any instance, or in an instance's body
+    /// without using its picks, so `fn f() => 42` in a generic body is one
+    /// function across its instances and keeps its identity.
+    prototypes: HashMap<NodeId, Rc<CompiledFunction>>,
+    /// The struct each struct declaration declares, by declaration. Struct
+    /// values and accessors compare their struct by identity, so after
+    /// `fn mk(x) { struct P { a: Int }; P(1) }`, `mk(1) == mk(2.5)` holds
+    /// although `mk<Int>` and `mk<Float>` are compiled apart.
+    structs: HashMap<NodeId, Rc<StructInfo>>,
 }
 
 /// A function declaration a REPL line made, which a later line may compile
@@ -221,11 +239,10 @@ pub struct Compiler {
     /// Whether the code compiled so far used a pick of `instance` that
     /// differs from the function's own, so it differs between instances.
     used_instance: Cell<bool>,
-    /// The functions compiled the same wherever they're declared, by
-    /// declaration: outside of any instance, or in an instance's body
-    /// without using its picks, so `fn f() => 42` in a generic body is one
-    /// function across its instances and keeps its identity.
-    prototypes: Rc<RefCell<HashMap<NodeId, Rc<CompiledFunction>>>>,
+    /// What the declarations compiled so far made that stays one thing
+    /// wherever they're compiled, shared with every other compiler of the
+    /// program or REPL session.
+    declared: Rc<RefCell<Declared>>,
     /// The functions the code compiled so far declared in globals, kept when
     /// compiling a REPL line, whose later lines may need instances of them.
     functions: Option<HashMap<NodeId, DeclaredFunction>>,
@@ -273,7 +290,7 @@ impl Compiler {
         let mut compiler = Self::top_level(
             Rc::clone(&session.analysis),
             natives,
-            Rc::clone(&session.prototypes),
+            Rc::clone(&session.declared),
             Some(std::mem::take(&mut session.functions)),
         );
         let result = compiler
@@ -290,7 +307,7 @@ impl Compiler {
     fn top_level(
         analysis: Rc<Analysis>,
         natives: &Natives,
-        prototypes: Rc<RefCell<HashMap<NodeId, Rc<CompiledFunction>>>>,
+        declared: Rc<RefCell<Declared>>,
         functions: Option<HashMap<NodeId, DeclaredFunction>>,
     ) -> Self {
         let locals = analysis.top_level_frame_size;
@@ -299,7 +316,7 @@ impl Compiler {
             analysis,
             instance: None,
             used_instance: Cell::new(false),
-            prototypes,
+            declared,
             functions,
             natives: Rc::default(),
             native_ops: natives.ops(),
@@ -412,7 +429,7 @@ impl Compiler {
             analysis: Rc::clone(&self.analysis),
             instance,
             used_instance: Cell::new(false),
-            prototypes: Rc::clone(&self.prototypes),
+            declared: Rc::clone(&self.declared),
             functions: None,
             natives: Rc::clone(&self.natives),
             native_ops: Rc::clone(&self.native_ops),
@@ -2636,13 +2653,18 @@ impl Compiler {
 
     /// Compiles the struct declaration at `id`: its constructor, and the
     /// getter and setter of each field, made here and stored where the
-    /// analyser put them.
+    /// analyser put them. They share the declaration's one struct (see
+    /// [`Declared::structs`]).
     fn compile_struct_declaration(&mut self, id: NodeId, span: Span) -> Result<(), CompileError> {
         let analysis = Rc::clone(&self.analysis);
-        let declared = analysis.declared_struct(id);
-        // The constructor and accessors share this one `Rc`: struct values
-        // and accessor checks compare their info by identity.
-        let info = Rc::new(declared.info.clone());
+        let declared_struct = analysis.declared_struct(id);
+        let info = Rc::clone(
+            self.declared
+                .borrow_mut()
+                .structs
+                .entry(id)
+                .or_insert_with(|| Rc::new(declared_struct.info.clone())),
+        );
         let constructor = analysis
             .variable(id)
             .expect("internal error: a struct declaration declares its constructor");
@@ -2651,7 +2673,7 @@ impl Compiler {
             Value::function(Function::struct_constructor(Rc::clone(&info))),
             span,
         )?;
-        for (index, field) in declared.fields.iter().enumerate() {
+        for (index, field) in declared_struct.fields.iter().enumerate() {
             self.declare_value(
                 field.getter,
                 Value::function(Function::struct_getter(Rc::clone(&info), index)),
@@ -2678,8 +2700,9 @@ impl Compiler {
         let (compiled, used_instance) = self.compile_function_body(id, name, body, None)?;
         if self.instance.is_none() {
             let compiled = Rc::new(compiled);
-            self.prototypes
+            self.declared
                 .borrow_mut()
+                .prototypes
                 .insert(id, Rc::clone(&compiled));
             return Ok(compiled);
         }
@@ -2688,8 +2711,9 @@ impl Compiler {
             return Ok(Rc::new(compiled));
         }
         let prototype = self
-            .prototypes
+            .declared
             .borrow_mut()
+            .prototypes
             .entry(id)
             .or_insert_with(|| Rc::new(compiled))
             .clone();

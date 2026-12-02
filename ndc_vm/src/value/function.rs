@@ -192,13 +192,10 @@ impl Function {
             documentation: None,
             static_type,
             func: NativeFunc::Simple(Box::new(move |args| {
+                // A setter has no name an expression can use, so it's only
+                // called by a write, `p.x = v` or `p x= v`, with both.
                 let [receiver, value] = args else {
-                    return Err(VmError::native(format!(
-                        "field assignment {}.{} expects 2 arguments, got {}",
-                        info.name,
-                        info.field_name(index),
-                        args.len(),
-                    )));
+                    unreachable!("a setter is called with a receiver and a value")
                 };
                 if let Value::Object(obj) = receiver
                     && let Object::Struct {
