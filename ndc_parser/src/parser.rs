@@ -44,7 +44,11 @@ impl Parser {
             )
         };
         let mut expressions = Vec::new();
-        while self.peek_current_token_location().is_some() {
+        loop {
+            self.skip_empty_statements();
+            if self.peek_current_token_location().is_none() {
+                break;
+            }
             let expr_loc = self.expression_or_statement()?;
             let is_statement = is_valid_statement(&expr_loc.expression);
 
@@ -61,6 +65,12 @@ impl Parser {
         }
 
         Ok(expressions)
+    }
+
+    /// Skips the `;`s of empty statements, as in `print(1);;` or a block
+    /// `{ ; }`, which have no effect.
+    fn skip_empty_statements(&mut self) {
+        while self.consume_token_if(&[Token::Semicolon]).is_some() {}
     }
 
     fn peek_current_token(&self) -> Option<&Token> {
@@ -1659,6 +1669,7 @@ impl Parser {
         let mut statements = Vec::new();
 
         let loop_span = loop {
+            self.skip_empty_statements();
             if let Some(token_location) = self.consume_token_if(&[Token::RightCurlyBracket]) {
                 break token_location.span;
             }
