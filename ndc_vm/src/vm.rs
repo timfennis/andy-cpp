@@ -747,12 +747,12 @@ impl Vm {
                     Instr::JumpIfFalse { cond, offset } => match &regs[cond.index()] {
                         Value::Bool(true) => {}
                         Value::Bool(false) => ip = ip.wrapping_add_signed(offset as isize),
-                        _ => unreachable!("internal error: a condition is a Bool"),
+                        _ => unreachable!("a condition is a Bool"),
                     },
                     Instr::JumpIfTrue { cond, offset } => match &regs[cond.index()] {
                         Value::Bool(true) => ip = ip.wrapping_add_signed(offset as isize),
                         Value::Bool(false) => {}
-                        _ => unreachable!("internal error: a condition is a Bool"),
+                        _ => unreachable!("a condition is a Bool"),
                     },
                     Instr::Call { base, args } => break Exit::Call { base, args },
                     Instr::CallVec { base, args } => break Exit::CallVec { base, args },
@@ -1088,9 +1088,9 @@ impl Vm {
                     return self.enter_frame(function, closure, callee, None);
                 }
                 Object::Function(function) => function.clone(),
-                _ => unreachable!("internal error: a callee register holds a function"),
+                _ => unreachable!("a callee register holds a function"),
             },
-            _ => unreachable!("internal error: a callee register holds a function"),
+            _ => unreachable!("a callee register holds a function"),
         };
         self.dispatch_call(function, callee, args, None)
     }
@@ -1390,7 +1390,7 @@ impl Vm {
 fn unpack_into(value: &Value, out: &mut [Value]) -> Result<(), String> {
     let size = out.len();
     let Value::Object(obj) = value else {
-        unreachable!("internal error: what's unpacked is a container");
+        unreachable!("what's unpacked is a container");
     };
     match obj.as_ref() {
         Object::Tuple(seq) => out.clone_from_slice(seq),
@@ -1472,7 +1472,7 @@ fn start_range(regs: &mut [Value; WINDOW], counter: usize, inclusive: bool) {
         let bounds = match object.as_ref() {
             Object::Range(range) => range.bounds(),
             Object::RangeFrom(start) => Some((*start, i64::MAX)),
-            _ => unreachable!("internal error: ForRange counts over a range"),
+            _ => unreachable!("ForRange counts over a range"),
         };
         (regs[counter], regs[counter + 1]) = match bounds {
             Some((first, last)) => (Value::Int(first), Value::Int(last)),
@@ -1481,7 +1481,7 @@ fn start_range(regs: &mut [Value; WINDOW], counter: usize, inclusive: bool) {
         return;
     }
     let (&Value::Int(start), &Value::Int(end)) = (&regs[counter], &regs[counter + 1]) else {
-        unreachable!("internal error: the bounds of a range are Ints");
+        unreachable!("the bounds of a range are Ints");
     };
     let last = if inclusive {
         Some(end)
@@ -1514,7 +1514,7 @@ fn iterator_of(value: &Value) -> Value {
             let cursor = Rc::new(RefCell::new(lazy.cursor()));
             Value::Object(Rc::new(Object::LazyCursor(cursor)))
         }
-        _ => unreachable!("internal error: what's iterated over is iterable"),
+        _ => unreachable!("what's iterated over is iterable"),
     }
 }
 
@@ -1615,12 +1615,12 @@ fn refused_arguments(arguments: &[Value]) -> VmError {
 #[inline(never)]
 fn make_range(start: &Value, end: Option<&Value>, inclusive: bool) -> Value {
     let Value::Int(start) = *start else {
-        unreachable!("internal error: the bounds of a range are Ints");
+        unreachable!("the bounds of a range are Ints");
     };
     match end {
         Some(&Value::Int(end)) => Value::range(Range::new(start, end, inclusive)),
         None => Value::range_from(start),
-        Some(_) => unreachable!("internal error: the bounds of a range are Ints"),
+        Some(_) => unreachable!("the bounds of a range are Ints"),
     }
 }
 
@@ -1637,10 +1637,10 @@ fn try_cast_value(value: &mut Value, target: &StaticType) {
 #[inline(always)]
 fn tuple_element(tuple: &Value, index: i64) -> &Value {
     let Value::Object(object) = tuple else {
-        unreachable!("internal error: TupleIndex's register holds a tuple");
+        unreachable!("TupleIndex's register holds a tuple");
     };
     let Object::Tuple(elements) = object.as_ref() else {
-        unreachable!("internal error: TupleIndex's register holds a tuple");
+        unreachable!("TupleIndex's register holds a tuple");
     };
     let position = if index < 0 {
         elements.len() - index.unsigned_abs() as usize

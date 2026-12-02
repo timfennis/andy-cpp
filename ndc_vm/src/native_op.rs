@@ -75,7 +75,7 @@ impl NativeOp {
                 list_set(list, index, value.clone()).map(|()| Value::unit())
             }
             _ => unreachable!(
-                "internal error: {self:?} is called with the {} arguments it takes",
+                "{self:?} is called with the {} arguments it takes",
                 self.arity()
             ),
         }
@@ -115,14 +115,14 @@ impl NativeOp {
     #[inline(always)]
     pub(crate) fn float(self, left: &Value, right: &Value) -> Value {
         let (Value::Float(left), Value::Float(right)) = (left, right) else {
-            unreachable!("internal error: the operands of {self:?} are Floats");
+            unreachable!("the operands of {self:?} are Floats");
         };
         Value::Float(match self {
             Self::AddFloat => left + right,
             Self::SubFloat => left - right,
             Self::MulFloat => left * right,
             Self::DivFloat => left / right,
-            _ => unreachable!("internal error: {self:?} isn't an operation on Floats"),
+            _ => unreachable!("{self:?} isn't an operation on Floats"),
         })
     }
 
@@ -133,7 +133,7 @@ impl NativeOp {
         match self {
             Self::NegInt => {
                 let Value::Int(value) = value else {
-                    unreachable!("internal error: the operand of {self:?} is an Int");
+                    unreachable!("the operand of {self:?} is an Int");
                 };
                 value
                     .checked_neg()
@@ -152,7 +152,7 @@ impl NativeOp {
         match (self, value) {
             (Self::NegFloat, Value::Float(value)) => Value::Float(-value),
             (Self::Not, Value::Bool(value)) => Value::Bool(!value),
-            _ => unreachable!("internal error: the operand of {self:?} is the type it takes"),
+            _ => unreachable!("the operand of {self:?} is the type it takes"),
         }
     }
 }
@@ -188,10 +188,10 @@ fn list_position(index: i64, len: usize) -> Option<usize> {
 #[inline(never)]
 pub(crate) fn list_index_error(list: &Value, index: &Value) -> VmError {
     let (Value::Object(object), Value::Int(index)) = (list, index) else {
-        unreachable!("internal error: a list is indexed by an Int");
+        unreachable!("a list is indexed by an Int");
     };
     let Object::List(elements) = object.as_ref() else {
-        unreachable!("internal error: a list is indexed by an Int");
+        unreachable!("a list is indexed by an Int");
     };
     list_out_of_bounds(*index, elements.borrow().len())
 }
@@ -267,7 +267,7 @@ fn int_operation(
         (Value::Int(left), Value::Int(right)) => operation(*left, *right)
             .map(Value::Int)
             .ok_or_else(|| integer_overflow(*left, operator, *right)),
-        _ => unreachable!("internal error: the operands of `{operator}` are Ints"),
+        _ => unreachable!("the operands of `{operator}` are Ints"),
     }
 }
 
