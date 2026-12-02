@@ -65,12 +65,7 @@ fn overloads_at(analysis: &Analysis, id: NodeId) -> Vec<Callee> {
     };
     let mut picked = Vec::new();
     for binding in bindings {
-        let overloads = match binding {
-            Binding::None => Vec::new(),
-            Binding::Resolved(candidate) => vec![candidate.var()],
-            Binding::PerPosition(overloads) => overloads.clone(),
-        };
-        for overload in overloads {
+        for &overload in binding.overloads() {
             if !picked.contains(&overload) {
                 picked.push(overload);
             }

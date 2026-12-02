@@ -1,0 +1,23 @@
+== <script> (registers: 2, globals: 1, natives: *, -) ==
+0000  LoadK r1, k0                         <fn #1 f>
+0001  SetGlobal g0, r1
+0002  LoadUnit r0
+0003  Halt r0
+
+== #1 f (registers: 8) ==
+0000  LoadK r3, k0                         2.5
+0001  Copy r6, r3
+0002  TupleIndex r7, r0, #0
+0003  CallNative r4, -, r6, 2
+0004  TupleIndex r6, r0, #1
+0005  SubFloat r5, r3, r6
+0006  MakeTuple r1, r4, 2
+0007  LoadK r3, k1                         2
+0008  TupleIndex r6, r0, #0
+0009  MulInt r4, r6, r3
+0010  TupleIndex r6, r0, #1
+0011  Copy r7, r3
+0012  CallNative r5, *, r6, 2
+0013  MakeTuple r2, r4, 2
+0014  MakeTuple r1, r1, 2
+0015  Return r1

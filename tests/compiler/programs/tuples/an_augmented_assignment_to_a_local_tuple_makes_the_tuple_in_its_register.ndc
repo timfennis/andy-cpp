@@ -1,0 +1,8 @@
+// `t += (1, 2)` on the local `t` in r0 reads its elements in place and
+// adds each pair into a temporary, and `MakeTuple` puts the tuple of the
+// sums in r0 only once every position is done.
+// compile: stdlib
+fn f(t: (Int, Int)) {
+    t += (1, 2);
+    t
+}

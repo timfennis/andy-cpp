@@ -10,7 +10,7 @@ use crate::error::AnalysisError;
 use crate::overloads::{CallKind, Overloads, ResolvedCall, is_strictly_more_specific};
 use crate::types::{Listed, TypeVars};
 use itertools::Itertools;
-use ndc_analysis::{Binding, Candidate};
+use ndc_analysis::Binding;
 use ndc_core::collections::HashSet;
 use ndc_core::{NodeId, StaticType, TypeVar};
 use ndc_lexer::Span;
@@ -638,7 +638,7 @@ impl Analyser {
         picked: SymbolId,
     ) -> Option<StaticType> {
         let Some(typ) = self.commit_call(
-            &Binding::Resolved(Candidate::Scalar(picked)),
+            &Binding::Resolved(picked),
             &call.type_arguments,
             arguments,
             StaticType::Any,
@@ -656,11 +656,7 @@ impl Analyser {
                 picked,
             });
         }
-        self.record_pick(
-            call.site,
-            Binding::Resolved(Candidate::Scalar(picked)),
-            &arguments,
-        );
+        self.record_pick(call.site, Binding::Resolved(picked), &arguments);
         self.flush_copies(Some(call.site), call.span);
         Some(typ)
     }
@@ -675,7 +671,7 @@ impl Analyser {
         for pick in early_picks {
             match pick {
                 EarlyPick::Call { call, picked } => {
-                    let picked = Binding::Resolved(Candidate::Scalar(picked));
+                    let picked = Binding::Resolved(picked);
                     let arguments = call
                         .arguments
                         .iter()
@@ -1383,11 +1379,7 @@ impl Analyser {
         if call.name != "[]" || arguments.len() != 2 {
             return false;
         }
-        self.record_pick(
-            call.site,
-            Binding::Resolved(Candidate::Scalar(any_index)),
-            arguments,
-        );
+        self.record_pick(call.site, Binding::Resolved(any_index), arguments);
         true
     }
 
@@ -1401,11 +1393,7 @@ impl Analyser {
         if call.name != "[]" || arguments.len() != 2 {
             return false;
         }
-        self.record_pick(
-            call.site,
-            Binding::Resolved(Candidate::Scalar(tuple_index)),
-            arguments,
-        );
+        self.record_pick(call.site, Binding::Resolved(tuple_index), arguments);
         true
     }
 
@@ -1481,11 +1469,7 @@ impl Analyser {
         // while `f` is still being worked out.
         if let Some(function) = self.passes_other_type_arguments(&reachable, &call.type_arguments) {
             self.emit(self.recursive_type_arguments(function, call.span));
-            self.record_pick(
-                call.site,
-                Binding::Resolved(Candidate::Scalar(function)),
-                &call.arguments,
-            );
+            self.record_pick(call.site, Binding::Resolved(function), &call.arguments);
             return Some(StaticType::Error);
         }
 
@@ -1517,11 +1501,7 @@ impl Analyser {
         {
             let name = self.resolver.symbol_name(function).to_string();
             self.emit(AnalysisError::recursion_changes_types(&name, call.span));
-            self.record_pick(
-                call.site,
-                Binding::Resolved(Candidate::Scalar(function)),
-                &call.arguments,
-            );
+            self.record_pick(call.site, Binding::Resolved(function), &call.arguments);
             return Some(StaticType::Error);
         }
 
@@ -1532,11 +1512,7 @@ impl Analyser {
                 // arguments.
                 callee @ StaticType::Var(var) if !self.vars.is_literal(var) => {
                     let typ = self.call_unknown_function(&callee, arguments);
-                    self.record_pick(
-                        call.site,
-                        Binding::Resolved(Candidate::Scalar(only)),
-                        &call.arguments,
-                    );
+                    self.record_pick(call.site, Binding::Resolved(only), &call.arguments);
                     return Some(typ);
                 }
                 // A variable whose value's check failed, like `f` in `let f
@@ -1575,7 +1551,7 @@ impl Analyser {
         // `f([1, "a"])` with `f(xs: [Any])`.
         if let Some(as_any) = self.unshared_literals_as_any(&arguments)
             && let ResolvedCall {
-                binding: Binding::Resolved(Candidate::Scalar(picked)),
+                binding: Binding::Resolved(picked),
                 ..
             } =
                 self.resolve_overloads(&call.candidates, &call.type_arguments, &as_any, call.kind)
@@ -2151,7 +2127,7 @@ impl Analyser {
         match self.pick_overload(candidates, type_arguments, arguments) {
             Pick::One(symbol) => {
                 return ResolvedCall {
-                    binding: Binding::Resolved(Candidate::Scalar(symbol)),
+                    binding: Binding::Resolved(symbol),
                     return_type: self.overloads().scalar_return_type(symbol),
                     tied: Vec::new(),
                 };
@@ -2183,13 +2159,12 @@ impl Analyser {
                     Pick::None => return ResolvedCall::none(),
                 }
             }
-            let binding = if overloads.iter().all_equal() {
-                Binding::Resolved(Candidate::Vec(overloads[0]))
-            } else {
-                Binding::PerPosition(overloads)
-            };
+            let tuples = arguments
+                .iter()
+                .map(|argument| matches!(argument, StaticType::Tuple(_)))
+                .collect();
             return ResolvedCall {
-                binding,
+                binding: Binding::PerPosition { overloads, tuples },
                 return_type: StaticType::Any,
                 tied: Vec::new(),
             };
@@ -2304,24 +2279,19 @@ impl Analyser {
         return_type: StaticType,
     ) -> Option<StaticType> {
         let overloads = match binding {
-            Binding::Resolved(Candidate::Scalar(symbol)) => {
+            Binding::Resolved(symbol) => {
                 return self.commit_overload(*symbol, type_arguments, arguments, return_type);
             }
-            Binding::Resolved(Candidate::Vec(symbol)) => std::slice::from_ref(symbol),
-            Binding::PerPosition(overloads) => overloads.as_slice(),
+            Binding::PerPosition { overloads, .. } => overloads,
             Binding::None => unreachable!("internal error: a call that picked nothing commits"),
         };
         // An operator on tuples applies an overload at each position, with a
         // scalar operand used at every position.
-        let Some(length) = Overloads::tuple_axis(arguments) else {
-            return Some(return_type);
-        };
-        let mut returns = Vec::with_capacity(length);
-        for position in 0..length {
-            let overload = overloads.get(position).unwrap_or(&overloads[0]);
+        let mut returns = Vec::with_capacity(overloads.len());
+        for (position, &overload) in overloads.iter().enumerate() {
             let arguments = Overloads::at_position(arguments, position);
             returns.push(self.commit_overload(
-                *overload,
+                overload,
                 type_arguments,
                 &arguments,
                 StaticType::Any,
@@ -2876,7 +2846,7 @@ impl Analyser {
         }
         // A generic function's body calls itself with its own types, so an
         // instance's recursive call is a call of the instance.
-        if let (CallSite::Call(id), Binding::Resolved(Candidate::Scalar(callee)), None) =
+        if let (CallSite::Call(id), Binding::Resolved(callee), None) =
             (site, &binding, self.recording)
             && self.declaring == Some(*callee)
         {

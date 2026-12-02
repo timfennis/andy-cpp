@@ -3,7 +3,7 @@ use super::solver::CallSite;
 use crate::error::AnalysisError;
 use crate::overloads::{CallKind, Overloads};
 use itertools::Itertools;
-use ndc_analysis::{Binding, Candidate};
+use ndc_analysis::Binding;
 use ndc_core::{Intrinsic, NodeId, StaticType};
 use ndc_lexer::Span;
 use ndc_parser::{Expression, ExpressionLocation};
@@ -309,11 +309,7 @@ impl Analyser {
         name: &str,
         span: Span,
     ) -> StaticType {
-        self.record_pick(
-            CallSite::Call(callee),
-            Binding::Resolved(Candidate::Scalar(symbol)),
-            arguments,
-        );
+        self.record_pick(CallSite::Call(callee), Binding::Resolved(symbol), arguments);
         match intrinsic {
             Intrinsic::Cast | Intrinsic::TryCast => {
                 let ([target], [found]) = (type_arguments, arguments) else {

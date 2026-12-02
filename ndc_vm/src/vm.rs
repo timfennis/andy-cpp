@@ -39,7 +39,6 @@ use crate::value::{
 use crate::{Lazy, Natives, Object, Value};
 use ndc_analysis::CaptureSource;
 use ndc_core::StaticType;
-use ndc_lexer::Span;
 use std::cell::RefCell;
 use std::io::Write;
 use std::rc::Rc;
@@ -145,6 +144,24 @@ struct OnReturn {
     returns: Option<StaticType>,
 }
 
+impl OnReturn {
+    /// Does this with `value`, what the call returns: caches it for a call of
+    /// a `pure fn`, and checks that it's a value of the type a checked call
+    /// returns, making it one. Few calls have one, so its code is kept out of
+    /// the dispatch loop's, where it took registers the loop's own code
+    /// needs.
+    #[inline(never)]
+    fn finish(self, value: &mut Value) -> Result<(), VmError> {
+        if let Some((cache, key)) = self.memo {
+            cache.borrow_mut().insert(key, value.clone());
+        }
+        match self.returns {
+            Some(returns) => convert_returned(value, &returns).map_err(VmError::native),
+            None => Ok(()),
+        }
+    }
+}
+
 impl Frame {
     /// The frame of a program run at the top level, `function`.
     fn top_level(function: Rc<CompiledFunction>) -> Self {
@@ -242,10 +259,6 @@ impl Frames {
 /// do itself because it changes frames or needs the whole VM.
 enum Exit {
     Call {
-        base: Reg,
-        args: u16,
-    },
-    CallVec {
         base: Reg,
         args: u16,
     },
@@ -755,7 +768,6 @@ impl Vm {
                         _ => unreachable!("a condition is a Bool"),
                     },
                     Instr::Call { base, args } => break Exit::Call { base, args },
-                    Instr::CallVec { base, args } => break Exit::CallVec { base, args },
                     Instr::CallNative {
                         dst,
                         base,
@@ -979,10 +991,6 @@ impl Vm {
                 Exit::Call { base: callee, args } => {
                     self.call_at(base + callee.index(), usize::from(args))
                 }
-                Exit::CallVec { base: callee, args } => {
-                    let span = frame.function.body.span(ip - 1);
-                    self.call_vec_at(base + callee.index(), usize::from(args), span)
-                }
                 Exit::CallNative {
                     dst,
                     base: first,
@@ -1054,20 +1062,14 @@ impl Vm {
         let (frame_size, on_return) = self.frames.pop();
         let mut value = std::mem::replace(&mut self.stack[base + src.index()], Value::None);
         clear(&mut self.stack[base..base + frame_size]);
-        if let Some(on_return) = on_return {
-            if let Some((cache, key)) = on_return.memo {
-                cache.borrow_mut().insert(key, value.clone());
-            }
-            if let Some(returns) = on_return.returns {
-                let result = convert_returned(&mut value, &returns);
-                self.stack[base - 1] = value;
-                return result.map_err(VmError::native);
-            }
-        }
+        let result = match on_return {
+            Some(on_return) => (*on_return).finish(&mut value),
+            None => Ok(()),
+        };
         // The top level halts, so a frame that returns has a caller, whose
         // callee register is the one below it.
         self.stack[base - 1] = value;
-        Ok(())
+        result
     }
 
     /// Calls the function at `callee`, an index in the stack, with the `args`
@@ -1210,16 +1212,6 @@ impl Vm {
         Ok(())
     }
 
-    /// Calls `callee`'s function, an operator applied to each element of
-    /// tuples (see [`Vm::call_vec`]), with the `args` values after it, and
-    /// puts the tuple of the results at `callee`.
-    fn call_vec_at(&mut self, callee: usize, args: usize, span: Span) -> Result<(), VmError> {
-        let arguments = take_all(&mut self.stack[callee + 1..callee + 1 + args]);
-        let function = std::mem::replace(&mut self.stack[callee], Value::None);
-        self.stack[callee] = self.call_vec(&function, &arguments, span)?;
-        Ok(())
-    }
-
     /// Runs `native` with the `args` values from `first` on in the stack,
     /// which are `None` afterwards, and returns what it returns.
     fn run_native(
@@ -1311,75 +1303,6 @@ impl Vm {
     /// and of every function the program was in if it failed.
     pub fn into_globals_and_stack(self) -> (Vec<Value>, Vec<Value>) {
         (self.globals, self.stack)
-    }
-
-    /// Calls `callee`, an operator the analyser picked for each element
-    /// position of the tuples among `arguments`, element by element, and
-    /// returns the tuple of the results: `(1, 2) + (3, 4)` is
-    /// `(1 + 3, 2 + 4)`. The callee is one function for every position, or
-    /// a tuple of one for each. An argument that isn't a tuple is used at
-    /// every position: `(1, 2) * 3` is `(3, 6)`. An error is at `span`, the
-    /// call's, unless it has a place of its own.
-    #[inline(never)]
-    fn call_vec(
-        &mut self,
-        callee: &Value,
-        arguments: &[Value],
-        span: Span,
-    ) -> Result<Value, VmError> {
-        let unable = |callee: StaticType| {
-            VmError::new(format!("Unable to invoke {callee} as a function."), span)
-        };
-        let Value::Object(callee) = callee else {
-            return Err(unable(callee.static_type()));
-        };
-        let at_position = |i: usize| -> Option<&Function> {
-            match callee.as_ref() {
-                Object::Function(f) => Some(f),
-                Object::Tuple(overloads) => match overloads.get(i)? {
-                    Value::Object(obj) => match obj.as_ref() {
-                        Object::Function(f) => Some(f),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            }
-        };
-        let Some(first) = at_position(0) else {
-            return Err(unable(callee.as_ref().static_type()));
-        };
-        let name = first.name();
-        let Some(axis_len) = vec_axis_len(arguments) else {
-            return Err(VmError::new(
-                format!(
-                    "vec call '{}' requires tuple arguments of equal non-zero length",
-                    name.unwrap_or("?")
-                ),
-                span,
-            ));
-        };
-
-        let mut elem_args: Vec<Value> = Vec::with_capacity(arguments.len());
-        let mut results: Vec<Value> = Vec::with_capacity(axis_len);
-        for i in 0..axis_len {
-            elem_args.clear();
-            elem_args.extend(arguments.iter().map(|arg| vec_element_at(arg, i)));
-            let scalar = at_position(i)
-                .cloned()
-                .ok_or_else(|| VmError::new(format!("no function for tuple position {i}"), span))?;
-            let result = self.call_callback(scalar, &elem_args).map_err(|mut e| {
-                let prefix = match name {
-                    Some(name) => format!("while vectorising '{name}' at index {i}: "),
-                    None => format!("while vectorising at index {i}: "),
-                };
-                e.message = format!("{prefix}{}", e.message).into();
-                e.span.get_or_insert(span);
-                e
-            })?;
-            results.push(result);
-        }
-        Ok(Value::Object(Rc::new(Object::Tuple(results))))
     }
 }
 
@@ -1525,39 +1448,6 @@ fn iterator_of(value: &Value) -> Value {
 fn keys_of(value: &Value) -> Value {
     let keys = Lazy::keys(value.clone()).expect("internal error: Keys's register holds a map");
     Value::Object(Rc::new(Object::Lazy(keys)))
-}
-
-/// Find the broadcast-axis length for a vec call: the shared length of every
-/// tuple-shaped argument. Empty tuples and length mismatches return `None`,
-/// which `CallVec` reports as an error.
-fn vec_axis_len(args: &[Value]) -> Option<usize> {
-    let mut axis: Option<usize> = None;
-    for arg in args {
-        if let Value::Object(obj) = arg
-            && let Object::Tuple(elems) = obj.as_ref()
-        {
-            if elems.is_empty() {
-                return None;
-            }
-            match axis {
-                None => axis = Some(elems.len()),
-                Some(n) if n == elems.len() => {}
-                _ => return None,
-            }
-        }
-    }
-    axis
-}
-
-/// Pick the per-element value at vec position `i`. Tuple args contribute
-/// `tuple[i]`; non-tuple args broadcast unchanged.
-fn vec_element_at(arg: &Value, i: usize) -> Value {
-    if let Value::Object(obj) = arg
-        && let Object::Tuple(elems) = obj.as_ref()
-    {
-        return elems[i].clone();
-    }
-    arg.clone()
 }
 
 /// A callable VM function bound to the parent VM, for natives that call back
@@ -1903,6 +1793,7 @@ mod tests {
     use crate::chunk::Builder;
     use crate::{NativeSpec, Natives};
     use ndc_core::FunctionRegistry;
+    use ndc_lexer::Span;
 
     /// The top-level function `build` writes, using `frame_size` registers.
     fn program(

@@ -1,6 +1,6 @@
 use crate::{Layout, Picks};
 use Slot::{Global, Local};
-use ndc_analysis::{Analysis, Binding, Callee, Candidate, CaptureSource, ResolvedVar};
+use ndc_analysis::{Analysis, Binding, Callee, CaptureSource, ResolvedVar};
 use ndc_core::{Intrinsic, StaticType};
 use ndc_lexer::{Lexer, SourceId};
 use ndc_parser::{Expression, ExpressionLocation, Parser};
@@ -312,7 +312,7 @@ fn a_captured_local_is_a_cell_in_its_frame_and_an_upvalue_in_the_closure() {
         let symbol = resolver.innermost_reference(use_of_x.id);
         picks
             .bindings
-            .insert(use_of_x.id, Binding::Resolved(Candidate::Scalar(symbol)));
+            .insert(use_of_x.id, Binding::Resolved(symbol));
     }
     let mut analysis = Analysis::default();
     Layout::new(&resolver).lay_out(&picks, 0, &mut analysis);
@@ -321,7 +321,7 @@ fn a_captured_local_is_a_cell_in_its_frame_and_an_upvalue_in_the_closure() {
         .bindings
         .values()
         .map(|binding| match binding {
-            Binding::Resolved(Candidate::Scalar(Callee::Var(var))) => *var,
+            Binding::Resolved(Callee::Var(var)) => *var,
             other => panic!("expected one variable, got {other:?}"),
         })
         .collect::<Vec<_>>();
@@ -350,7 +350,7 @@ fn a_use_of_an_intrinsic_is_the_intrinsic_not_its_slot() {
         let symbol = resolver.innermost_reference(use_of_name.id);
         picks
             .bindings
-            .insert(use_of_name.id, Binding::Resolved(Candidate::Scalar(symbol)));
+            .insert(use_of_name.id, Binding::Resolved(symbol));
     }
     let mut analysis = Analysis::default();
     Layout::new(&resolver).lay_out(&picks, 0, &mut analysis);
@@ -362,13 +362,11 @@ fn a_use_of_an_intrinsic_is_the_intrinsic_not_its_slot() {
     };
     assert_eq!(
         picked("len"),
-        Binding::Resolved(Candidate::Scalar(Callee::Var(ResolvedVar::Global {
-            slot: 0
-        })))
+        Binding::Resolved(Callee::Var(ResolvedVar::Global { slot: 0 }))
     );
     assert_eq!(
         picked("cast"),
-        Binding::Resolved(Candidate::Scalar(Callee::Intrinsic(Intrinsic::Cast)))
+        Binding::Resolved(Callee::Intrinsic(Intrinsic::Cast))
     );
     // The intrinsic keeps its slot, so `x` comes after both natives.
     assert_eq!(analysis.global_count, 3);

@@ -28,7 +28,7 @@ use crate::instr::{DefaultKind, Instr, Reg, WINDOW};
 use crate::native_op::NativeOp;
 use crate::value::{CompiledFunction, Function};
 use crate::{Natives, Value};
-use ndc_analysis::{Analysis, Binding, Callee, Candidate, CaptureSource, Instance, ResolvedVar};
+use ndc_analysis::{Analysis, Binding, Callee, CaptureSource, Instance, ResolvedVar};
 use ndc_core::collections::{HashMap, HashSet};
 use ndc_core::r#struct::StructInfo;
 use ndc_core::{Intrinsic, NodeId, StaticType};
@@ -125,6 +125,14 @@ enum Arg {
     /// A list of the keys of the set the argument is: what a set passed
     /// where a native takes any kind of sequence iterates as.
     Keys(Box<Self>),
+    /// The element at `index` of the tuple in the temporary or local
+    /// register `tuple`, which stays in use, read at `span`: what each
+    /// position of `t + (1, 2)` gets of `t`.
+    Element {
+        tuple: Reg,
+        index: i16,
+        span: Span,
+    },
 }
 
 /// The target of an assignment with an operator, with the parts it's read
@@ -165,7 +173,7 @@ impl Arg {
     fn span(&self) -> Span {
         match self {
             Self::Expr(expression) => expression.span,
-            Self::Var { span, .. } | Self::Read { span, .. } => *span,
+            Self::Var { span, .. } | Self::Read { span, .. } | Self::Element { span, .. } => *span,
             Self::Copy(_) | Self::Take(_) => Span::synthetic(),
             Self::Keys(set) => set.span(),
         }
@@ -177,7 +185,11 @@ impl Arg {
         match self {
             Self::Expr(expression) => may_assign(expression),
             Self::Keys(set) => set.may_assign(),
-            Self::Var { .. } | Self::Copy(_) | Self::Take(_) | Self::Read { .. } => false,
+            Self::Var { .. }
+            | Self::Copy(_)
+            | Self::Take(_)
+            | Self::Read { .. }
+            | Self::Element { .. } => false,
         }
     }
 }
@@ -558,6 +570,18 @@ impl Compiler {
             Arg::Read { getter, args, span } => {
                 let args = args.into_iter().map(Arg::Copy).collect();
                 self.compile_binding_call(&getter, args, dest, span)?
+            }
+            Arg::Element { tuple, index, span } => {
+                let dst = self.place(dest, span)?;
+                self.emit(
+                    Instr::TupleIndex {
+                        dst,
+                        src: tuple,
+                        index,
+                    },
+                    span,
+                );
+                Self::placed(dest, dst)
             }
             // `Keys` only reads the set, so a variable's set is read where
             // it is, and the keys go in a register of the argument's own.
@@ -1185,7 +1209,7 @@ impl Compiler {
         let span = function.span;
         if let Expression::Identifier { .. } = function.expression {
             let binding = self.binding(function.id);
-            if let Binding::Resolved(Candidate::Scalar(Callee::Intrinsic(intrinsic))) = binding {
+            if let Binding::Resolved(Callee::Intrinsic(intrinsic)) = binding {
                 return self.compile_intrinsic_call(
                     intrinsic,
                     function.id,
@@ -1199,13 +1223,14 @@ impl Compiler {
         }
         let base = self.alloc_temp(span)?;
         self.compile_expr(function, Dest::Reg(base))?;
-        self.finish_call(base, exprs(arguments), false, dest, span)
+        self.finish_call(base, exprs(arguments), dest, span)
     }
 
     /// Compiles the call at `span` of what `binding` refers to with
     /// `arguments`: the instruction of the op it resolves to, as `SubInt`
-    /// for `n - 1`, a `CallNative` of the native it resolves to, a `CallVec`
-    /// of an operator applied to each element of tuples, or a `Call` of the
+    /// for `n - 1`, a `CallNative` of the native it resolves to, a call of
+    /// each position's overload for an operator applied to each position of
+    /// tuples (see [`Self::compile_per_position`]), or a `Call` of the
     /// function value.
     fn compile_binding_call(
         &mut self,
@@ -1214,9 +1239,15 @@ impl Compiler {
         dest: Dest,
         span: Span,
     ) -> Result<Operand, CompileError> {
-        // A binding no name refers to, as a getter's, isn't an intrinsic.
-        if let Binding::Resolved(Candidate::Scalar(Callee::Intrinsic(_))) = binding {
-            return Err(CompileError::unnamed_intrinsic(span));
+        match binding {
+            // A binding no name refers to, as a getter's, isn't an intrinsic.
+            Binding::Resolved(Callee::Intrinsic(_)) => {
+                return Err(CompileError::unnamed_intrinsic(span));
+            }
+            Binding::PerPosition { overloads, tuples } => {
+                return self.compile_per_position(overloads, tuples, arguments, dest, span);
+            }
+            Binding::None | Binding::Resolved(Callee::Var(_)) => {}
         }
         match self.native_call(binding) {
             Some(NativeCall::Op(op)) => return self.compile_op(op, arguments, dest, span),
@@ -1229,19 +1260,65 @@ impl Compiler {
             }
             None => {}
         }
-        let vectorised = matches!(
-            binding,
-            Binding::Resolved(Candidate::Vec(_)) | Binding::PerPosition(_)
-        );
         let base = self.alloc_temp(span)?;
         self.compile_callee(binding, None, Dest::Reg(base), span)?;
-        self.finish_call(base, arguments, vectorised, dest, span)
+        self.finish_call(base, arguments, dest, span)
+    }
+
+    /// Compiles the call at `span` of an operator applied to each position
+    /// of tuple arguments, with `overloads` the one at each position and
+    /// `tuples` saying which arguments are tuples. `(1, 2.5) + (3, 4.0)`
+    /// works out both tuples, adds their elements at index 0 with `AddInt`
+    /// and those at index 1 with `AddFloat`, each read with `TupleIndex`,
+    /// and makes a tuple of the sums. An argument that isn't a tuple is
+    /// worked out once, and each position gets it, as `3` in `(1, 2) * 3`.
+    fn compile_per_position(
+        &mut self,
+        overloads: &[Callee],
+        tuples: &[bool],
+        arguments: Vec<Arg>,
+        dest: Dest,
+        span: Span,
+    ) -> Result<Operand, CompileError> {
+        let mark = self.next_temp;
+        let operands = self.compile_operands(arguments)?;
+        let len = u16::try_from(overloads.len())
+            .map_err(|_too_many| CompileError::too_many_registers(span))?;
+        let base = Self::register(self.next_temp, span)?;
+        let results = overloads
+            .iter()
+            .map(|_| self.alloc_temp(span))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (index, (&overload, result)) in overloads.iter().zip(results).enumerate() {
+            let index =
+                i16::try_from(index).map_err(|_too_large| CompileError::index_too_large(span))?;
+            let arguments = operands
+                .iter()
+                .zip(tuples)
+                .map(|(&operand, &tuple)| {
+                    if tuple {
+                        Arg::Element {
+                            tuple: operand,
+                            index,
+                            span,
+                        }
+                    } else {
+                        Arg::Copy(operand)
+                    }
+                })
+                .collect();
+            let overload = Binding::Resolved(overload);
+            self.compile_binding_call(&overload, arguments, Dest::Reg(result), span)?;
+        }
+        // `MakeTuple` reads its elements before it writes `dst`.
+        self.next_temp = mark;
+        let dst = self.place(dest, span)?;
+        self.emit(Instr::MakeTuple { dst, base, len }, span);
+        Ok(Self::placed(dest, dst))
     }
 
     /// Puts the value of what `binding`, named at `site` if a name refers
-    /// to it, refers to where `dest` says: the variable's value, or for an
-    /// operator whose tuple positions take different overloads, the tuple
-    /// of them, which `CallVec` applies position by position.
+    /// to it, refers to where `dest` says.
     fn compile_callee(
         &mut self,
         binding: &Binding,
@@ -1251,21 +1328,9 @@ impl Compiler {
     ) -> Result<Operand, CompileError> {
         match binding {
             Binding::None => Err(CompileError::unresolved_binding(span)),
-            Binding::Resolved(candidate) => self.callee_value(candidate.var(), site, dest, span),
-            Binding::PerPosition(overloads) => {
-                let mark = self.next_temp;
-                let base = Self::register(mark, span)?;
-                for &overload in overloads {
-                    let reg = self.alloc_temp(span)?;
-                    self.callee_value(overload, site, Dest::Reg(reg), span)?;
-                }
-                let len = u16::try_from(overloads.len())
-                    .map_err(|_too_many| CompileError::too_many_registers(span))?;
-                // `MakeTuple` reads its elements before it writes `dst`.
-                self.next_temp = mark;
-                let dst = self.place(dest, span)?;
-                self.emit(Instr::MakeTuple { dst, base, len }, span);
-                Ok(Self::placed(dest, dst))
+            Binding::Resolved(callee) => self.callee_value(*callee, site, dest, span),
+            Binding::PerPosition { .. } => {
+                unreachable!("only a call of an operator applies it to each position of tuples")
             }
         }
     }
@@ -1421,9 +1486,7 @@ impl Compiler {
     /// `(1, 2) + (3, 4)`, which applies it to each pair of elements, nor a
     /// function a program declares, even one named like a native.
     fn native_call(&self, binding: &Binding) -> Option<NativeCall> {
-        let Binding::Resolved(Candidate::Scalar(Callee::Var(ResolvedVar::Global { slot }))) =
-            *binding
-        else {
+        let Binding::Resolved(Callee::Var(ResolvedVar::Global { slot })) = *binding else {
             return None;
         };
         // Only natives have an entry; a program's globals come after them.
@@ -2457,13 +2520,11 @@ impl Compiler {
 
     /// Compiles the rest of the call of the function in `base`, the first
     /// free temporary but one, with `arguments`: they go in the registers
-    /// after it, and the result where the function was. A `vectorised` call
-    /// applies the function to each element of tuples, with `CallVec`.
+    /// after it, and the result where the function was.
     fn finish_call(
         &mut self,
         base: Reg,
         arguments: Vec<Arg>,
-        vectorised: bool,
         dest: Dest,
         span: Span,
     ) -> Result<Operand, CompileError> {
@@ -2471,12 +2532,7 @@ impl Compiler {
         let args = u16::try_from(arguments.len())
             .map_err(|_too_many| CompileError::too_many_registers(span))?;
         self.compile_arguments(arguments, span)?;
-        let call = if vectorised {
-            Instr::CallVec { base, args }
-        } else {
-            Instr::Call { base, args }
-        };
-        self.emit(call, span);
+        self.emit(Instr::Call { base, args }, span);
         self.next_temp = base.index() + 1;
         match dest {
             Dest::Any | Dest::Read => Ok(Operand::Temp(base)),

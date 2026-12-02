@@ -1,0 +1,15 @@
+== <script> (registers: 7, globals: 0) ==
+0000  LoadK r1, k0                         1
+0001  LoadK r2, k1                         2.5
+0002  MakeTuple r1, r1, 2
+0003  LoadK r2, k2                         3
+0004  LoadK r3, k3                         4.0
+0005  MakeTuple r2, r2, 2
+0006  TupleIndex r5, r1, #0
+0007  TupleIndex r6, r2, #0
+0008  AddInt r3, r5, r6
+0009  TupleIndex r5, r1, #1
+0010  TupleIndex r6, r2, #1
+0011  AddFloat r4, r5, r6
+0012  MakeTuple r0, r3, 2
+0013  Halt r0

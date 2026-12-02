@@ -8,7 +8,7 @@ use super::instances::Cast;
 use super::solver::{CallSite, Constraint, EarlyOverload};
 use crate::error::AnalysisError;
 use crate::overloads::CallKind;
-use ndc_analysis::{Binding, Candidate};
+use ndc_analysis::Binding;
 use ndc_core::{Intrinsic, NodeId, StaticType};
 use ndc_lexer::Span;
 use ndc_resolver::{BindingKind, Candidates, SymbolId};
@@ -93,9 +93,7 @@ impl Analyser {
         let reachable = groups.concat();
         if let Some(function) = self.passes_other_type_arguments(&reachable, &type_arguments) {
             self.emit(self.recursive_type_arguments(function, span));
-            self.picks
-                .bindings
-                .insert(id, Binding::Resolved(Candidate::Scalar(function)));
+            self.picks.bindings.insert(id, Binding::Resolved(function));
             return StaticType::Error;
         }
         // `f::<Int>` can only be an overload that takes one type argument.
@@ -131,9 +129,7 @@ impl Analyser {
             }
             return self.vars.resolve(&expected);
         }
-        self.picks
-            .bindings
-            .insert(id, Binding::Resolved(Candidate::Scalar(symbol)));
+        self.picks.bindings.insert(id, Binding::Resolved(symbol));
         // A generic function used as a value, as in `let p = push`, has one
         // type there, which its uses settle, and is the instance for it. In
         // its own body it has the body's types, so an instance's value of it
@@ -196,9 +192,7 @@ impl Analyser {
         type_arguments: &[StaticType],
         span: Span,
     ) -> StaticType {
-        self.picks
-            .bindings
-            .insert(id, Binding::Resolved(Candidate::Scalar(symbol)));
+        self.picks.bindings.insert(id, Binding::Resolved(symbol));
         if self.declaring == Some(symbol) && self.recording.is_none() {
             self.recursive_calls.push(id);
         }
@@ -318,7 +312,7 @@ impl Analyser {
                     )
                     .binding
                 {
-                    Binding::Resolved(Candidate::Scalar(symbol)) => Some(symbol),
+                    Binding::Resolved(symbol) => Some(symbol),
                     // No overload takes those arguments, or several tie.
                     _ => None,
                 }
@@ -513,10 +507,8 @@ impl Analyser {
     /// whose instance for the call records it.
     fn record_function_value(&mut self, value: &FunctionValue, symbol: SymbolId) {
         if self.copied_through.is_none() {
-            self.pick_tables(self.recording).insert(
-                CallSite::Call(value.id),
-                Binding::Resolved(Candidate::Scalar(symbol)),
-            );
+            self.pick_tables(self.recording)
+                .insert(CallSite::Call(value.id), Binding::Resolved(symbol));
         }
     }
 
