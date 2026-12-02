@@ -144,6 +144,24 @@ struct OnReturn {
     returns: Option<StaticType>,
 }
 
+impl OnReturn {
+    /// Does this with `value`, what the call returns: caches it for a call of
+    /// a `pure fn`, and checks that it's a value of the type a checked call
+    /// returns, making it one. Few calls have one, so its code is kept out of
+    /// the dispatch loop's, where it took registers the loop's own code
+    /// needs.
+    #[inline(never)]
+    fn finish(self, value: &mut Value) -> Result<(), VmError> {
+        if let Some((cache, key)) = self.memo {
+            cache.borrow_mut().insert(key, value.clone());
+        }
+        match self.returns {
+            Some(returns) => convert_returned(value, &returns).map_err(VmError::native),
+            None => Ok(()),
+        }
+    }
+}
+
 impl Frame {
     /// The frame of a program run at the top level, `function`.
     fn top_level(function: Rc<CompiledFunction>) -> Self {
@@ -1044,20 +1062,14 @@ impl Vm {
         let (frame_size, on_return) = self.frames.pop();
         let mut value = std::mem::replace(&mut self.stack[base + src.index()], Value::None);
         clear(&mut self.stack[base..base + frame_size]);
-        if let Some(on_return) = on_return {
-            if let Some((cache, key)) = on_return.memo {
-                cache.borrow_mut().insert(key, value.clone());
-            }
-            if let Some(returns) = on_return.returns {
-                let result = convert_returned(&mut value, &returns);
-                self.stack[base - 1] = value;
-                return result.map_err(VmError::native);
-            }
-        }
+        let result = match on_return {
+            Some(on_return) => (*on_return).finish(&mut value),
+            None => Ok(()),
+        };
         // The top level halts, so a frame that returns has a caller, whose
         // callee register is the one below it.
         self.stack[base - 1] = value;
-        Ok(())
+        result
     }
 
     /// Calls the function at `callee`, an index in the stack, with the `args`
