@@ -442,28 +442,15 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
             borrow: Borrow::None,
         },
 
-        NdcType::SliceOfValue => {
-            let vec = format_ident!("{temp}_vec");
-            let err = arg_error(position, "list");
-            let in_use = in_use_error(position, "list");
-            VmInputArg {
-                extract: quote! {
-                    let #vec: Vec<ndc_vm::value::Value> = match #raw {
-                        ndc_vm::value::Value::Object(obj) => match obj.as_ref() {
-                            ndc_vm::value::Object::List(list) => list.try_borrow().map_err(|_| #in_use)?.clone(),
-                            ndc_vm::value::Object::Tuple(tuple) => tuple.clone(),
-                            _ => return Err(#err),
-                        },
-                        _ => return Err(#err),
-                    };
-                },
-                pass: quote! { &#vec },
-                static_type: quote! {
-                    ndc_core::StaticType::List(Box::new(ndc_core::StaticType::Any))
-                },
-                borrow: Borrow::None,
-            }
-        }
+        // The list's elements, borrowed for the call: `xs.get(i)` reads one
+        // without copying the others.
+        NdcType::SliceOfValue => refcell_collection_arg(
+            position,
+            "list",
+            "List",
+            false,
+            quote! { ndc_core::StaticType::List(Box::new(ndc_core::StaticType::Any)) },
+        ),
 
         NdcType::MutVmCallable => {
             let err = arg_error(position, "function");
