@@ -202,6 +202,18 @@ fn a_struct_declared_on_a_failed_line_is_gone() {
     assert_eq!(printed, ["42"]);
 }
 
+// `mk(2.5)` compiles `mk<Float>` on its own line, after `mk<Int>` made `p1`.
+#[test]
+fn a_struct_in_a_generic_body_is_one_struct_across_lines() {
+    let printed = repl(&[
+        "fn mk(x) { let y = x + x; struct P { a: Int }; (P(1), fn(p: P) => p.a) }",
+        "let p1, g1 = mk(1);",
+        "let p2, g2 = mk(2.5);",
+        "print(g2(p1), p1 == p2)",
+    ]);
+    assert_eq!(printed, ["1 true"]);
+}
+
 // The REPL reads its lines from standard input, so a line reading standard
 // input would take the lines after it.
 #[test]
