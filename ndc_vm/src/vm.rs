@@ -1610,7 +1610,9 @@ fn refused_arguments(arguments: &[Value]) -> VmError {
 
 /// The range from `start` to `end`, which includes `end` if `inclusive`,
 /// or which doesn't end without one: `1..4`, `1..=3`, `1..`. The bounds
-/// are `Int`s.
+/// are `Int`s. It makes a range object, so it stays out of the dispatch
+/// loop's code, whose registers its allocation would take.
+#[inline(never)]
 fn make_range(start: &Value, end: Option<&Value>, inclusive: bool) -> Value {
     let Value::Int(start) = *start else {
         unreachable!("internal error: the bounds of a range are Ints");
