@@ -1818,7 +1818,7 @@ fn make_map(regs: &mut [Value; WINDOW], base: Reg, pairs: u16, default: DefaultK
             let Object::Function(function) = object.as_ref() else {
                 unreachable!("internal error: a map's default to call is a function");
             };
-            Some(MapDefault::Make(function.clone()))
+            Some(MapDefault::Make(Rc::new(function.clone())))
         }
     };
     Value::Object(Rc::new(Object::map(entries, default)))

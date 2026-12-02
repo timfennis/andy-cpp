@@ -112,8 +112,10 @@ pub enum MapDefault {
     /// `let d: Any = fn() => 1; %{:d}`.
     Value(Value),
     /// A function that takes no arguments, called for each missing key to
-    /// make its value, as `fn() => []` in `%{:fn() => []}`.
-    Make(Function),
+    /// make its value, as `fn() => []` in `%{:fn() => []}`. It's behind an
+    /// `Rc` so that an `Option<MapDefault>` is as small as a `Value`, which
+    /// keeps a map, and so every `Object`, at 56 bytes.
+    Make(Rc<Function>),
 }
 
 #[derive(Clone)]
@@ -806,7 +808,7 @@ impl Object {
             Self::Map { entries, default } => {
                 let default = default.as_ref().map(|default| match default {
                     MapDefault::Value(value) => MapDefault::Value(value.deep_copy_with(copies)),
-                    MapDefault::Make(function) => MapDefault::Make(function.clone()),
+                    MapDefault::Make(function) => MapDefault::Make(Rc::clone(function)),
                 });
                 if let Some(copy) = copies.get(&key) {
                     return Rc::clone(copy);

@@ -1,7 +1,7 @@
 use ndc_core::{ANY_INDEX, FunctionRegistry, StaticType};
 use ndc_vm::Vm;
 use ndc_vm::error::VmError;
-use ndc_vm::value::{MapDefault, NativeFunc, Object, Value};
+use ndc_vm::value::{Function, MapDefault, NativeFunc, Object, Value};
 use ndc_vm::{NativeOp, NativeSpec};
 use std::rc::Rc;
 
@@ -287,7 +287,7 @@ fn vm_get_at_index(container: &Value, index_value: &Value, vm: &mut Vm) -> Resul
             )));
         }
         Some(MapDefault::Value(value)) => value.clone(),
-        Some(MapDefault::Make(function)) => vm.call_callback(function.clone(), &[])?,
+        Some(MapDefault::Make(function)) => vm.call_callback(Function::clone(function), &[])?,
     };
     entries
         .borrow_mut()
