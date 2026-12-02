@@ -452,6 +452,9 @@ fn try_generate_vm_native(
         return Some(quote! { compile_error!(#message); });
     }
 
+    // The analyser picks an overload by its number of arguments, a checked
+    // function checks the count, and a map's default function takes none,
+    // so a call with another count is an internal error.
     let func_variant = if has_vm_callable {
         quote! {
             ndc_vm::value::NativeFunc::WithVm(Box::new(|args, _vm| match args {
@@ -461,7 +464,7 @@ fn try_generate_vm_native(
                     let result = #inner_ident(#(#passes),*);
                     #return_code
                 }
-                _ => Err(ndc_vm::error::VmError::native(format!("expected {} arguments, got {}", #n, args.len()))),
+                _ => panic!("internal error: {} takes {} arguments, got {}", #fn_name, #n, args.len()),
             }))
         }
     } else {
@@ -473,7 +476,7 @@ fn try_generate_vm_native(
                     let result = #inner_ident(#(#passes),*);
                     #return_code
                 }
-                _ => Err(ndc_vm::error::VmError::native(format!("expected {} arguments, got {}", #n, args.len()))),
+                _ => panic!("internal error: {} takes {} arguments, got {}", #fn_name, #n, args.len()),
             }))
         }
     };

@@ -87,9 +87,21 @@ impl ValueIter {
             | Object::LazyCursor(_) => return None,
         })
     }
-}
 
-impl ValueIter {
+    /// A cursor over the elements of `value`, which a native's signature
+    /// says is a sequence, as `Iterable<T>` does: `[1, 2]` gives `1` and
+    /// `2`, `"ab"` gives `"a"` and `"b"`. The analyser, and the call of a
+    /// checked function, only pass such a native a sequence, so a value
+    /// that isn't one is an internal error, which panics.
+    pub fn of(value: &Value) -> Self {
+        Self::new(value).unwrap_or_else(|| {
+            panic!(
+                "internal error: a native's signature promised a sequence, but it got {}",
+                value.static_type()
+            )
+        })
+    }
+
     /// A cursor over the keys of `value`, a map, or `None` if it isn't one:
     /// what a set iterates as, read as a map is.
     pub fn keys(value: &Value) -> Option<Self> {

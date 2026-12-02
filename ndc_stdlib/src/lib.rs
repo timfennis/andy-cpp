@@ -51,6 +51,20 @@ pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
     value::register(env);
 }
 
+/// The `N` arguments of a native that takes `N`, as an array to take apart:
+/// `let [left, right] = exactly(args);`. The analyser picks an overload by
+/// its number of arguments, a checked function checks the count, and a
+/// map's default function takes none, so another count is an internal
+/// error, which panics.
+pub(crate) fn exactly<const N: usize>(args: &[ndc_vm::value::Value]) -> &[ndc_vm::value::Value; N] {
+    args.try_into().unwrap_or_else(|_| {
+        panic!(
+            "internal error: a native that takes {N} arguments got {}",
+            args.len()
+        )
+    })
+}
+
 /// Every native `register` declares, made: for tests that look at their
 /// types and documentation.
 #[cfg(test)]

@@ -1,9 +1,10 @@
+use crate::exactly;
 use factorial::Factorial;
 use ndc_core::{FunctionRegistry, StaticType};
 use ndc_vm::error::VmError;
 use ndc_vm::value::{AdvancedNumber, BinaryOperatorError};
 use ndc_vm::value::{NativeFunc, NumericMode, NumericRef, Object, Value};
-use ndc_vm::{NativeOp, NativeSpec};
+use ndc_vm::{NativeOp, NativeSpec, ValueIter};
 use num::complex::Complex64;
 use num::{BigInt, BigUint, Integer, ToPrimitive};
 use std::borrow::Cow;
@@ -203,17 +204,6 @@ fn wrong_operands(expected: &[StaticType], args: &[Value]) -> VmError {
     VmError::native(format!("expected ({expected}), got ({got})"))
 }
 
-fn arity(args: &[Value], expected: usize) -> Result<(), VmError> {
-    if args.len() == expected {
-        Ok(())
-    } else {
-        Err(VmError::native(format!(
-            "expected {expected} arguments, got {}",
-            args.len()
-        )))
-    }
-}
-
 fn native_error(error: impl std::fmt::Display) -> VmError {
     VmError::native(error.to_string())
 }
@@ -258,22 +248,16 @@ fn register_binary_arithmetic(env: &mut FunctionRegistry<NativeSpec>) {
             }
             match output_mode {
                 NumericMode::Int => declare(env, name, documentation, static_type, move |args| {
-                    let [left, right] = args else {
-                        return Err(wrong_arity(args));
-                    };
+                    let [left, right] = exactly(args);
                     eval_int_operands(operation, left, right)
                 }),
                 NumericMode::Float => declare(env, name, documentation, static_type, move |args| {
-                    let [left, right] = args else {
-                        return Err(wrong_arity(args));
-                    };
+                    let [left, right] = exactly(args);
                     eval_float_operands(operation, left_mode, right_mode, left, right)
                 }),
                 NumericMode::Number => {
                     declare(env, name, documentation, static_type, move |args| {
-                        let [left, right] = args else {
-                            return Err(wrong_arity(args));
-                        };
+                        let [left, right] = exactly(args);
                         eval_number_operands(operation, left_mode, right_mode, left, right)
                     })
                 }
@@ -362,13 +346,6 @@ fn primitive_float(mode: NumericMode, value: &Value) -> Option<f64> {
         (NumericMode::Float, Value::Float(value)) => Some(*value),
         _ => None,
     }
-}
-
-/// Kept out of line so the operand destructuring above stays inlineable.
-#[cold]
-#[inline(never)]
-fn wrong_arity(args: &[Value]) -> VmError {
-    VmError::native(format!("expected 2 arguments, got {}", args.len()))
 }
 
 #[inline]
@@ -519,9 +496,7 @@ fn register_unary_arithmetic(env: &mut FunctionRegistry<NativeSpec>) {
 
 /// Orders two operands, reporting the pair that has no ordering between them.
 fn compare_operands(args: &[Value]) -> Result<Ordering, VmError> {
-    let [left, right] = args else {
-        return Err(wrong_arity(args));
-    };
+    let [left, right] = exactly(args);
 
     left.try_cmp(right).map_err(VmError::native)
 }
@@ -719,9 +694,9 @@ fn register_constructors(env: &mut FunctionRegistry<NativeSpec>) {
             "Wraps a primitive numeric value as a Number.",
             move || function_type(vec![mode.static_type()], StaticType::Number),
             move |args| {
-                arity(args, 1)?;
+                let [first] = exactly(args);
                 Ok(Value::number(
-                    numeric_ref(mode, &args[0])?.to_advanced_number(),
+                    numeric_ref(mode, first)?.to_advanced_number(),
                 ))
             },
         );
@@ -752,9 +727,9 @@ fn register_aggregates(env: &mut FunctionRegistry<NativeSpec>) {
 }
 
 fn aggregate(args: &[Value], mode: NumericMode, product: bool) -> Result<Value, VmError> {
-    arity(args, 1)?;
+    let [first] = exactly(args);
 
-    if let Value::Object(object) = &args[0] {
+    if let Value::Object(object) = first {
         match object.as_ref() {
             Object::List(values) => {
                 let values = values.borrow();
@@ -769,10 +744,7 @@ fn aggregate(args: &[Value], mode: NumericMode, product: bool) -> Result<Value, 
         }
     }
 
-    let values = args[0]
-        .iter()
-        .ok_or_else(|| VmError::native("expected a sequence".to_string()))?;
-    aggregate_values(values, mode, product)
+    aggregate_values(ValueIter::of(first), mode, product)
 }
 
 pub(crate) fn aggregate_values<I>(
@@ -790,7 +762,7 @@ where
             let value = values.try_fold(initial, |accumulator, value| {
                 let value = std::borrow::Borrow::borrow(&value);
                 let Value::Int(value) = value else {
-                    return Err(VmError::native("expected a sequence of Int".to_string()));
+                    not_of_mode(NumericMode::Int, value)
                 };
                 if product {
                     accumulator.checked_mul(*value)
@@ -809,7 +781,7 @@ where
             let value = values.try_fold(initial, |accumulator, value| {
                 let value = std::borrow::Borrow::borrow(&value);
                 let Value::Float(value) = value else {
-                    return Err(VmError::native("expected a sequence of Float".to_string()));
+                    not_of_mode(NumericMode::Float, value)
                 };
                 Ok::<_, VmError>(if product {
                     accumulator * *value
@@ -824,7 +796,7 @@ where
             let value = values.try_fold(initial, |accumulator, value| {
                 let value = std::borrow::Borrow::borrow(&value);
                 let Value::Number(value) = value else {
-                    return Err(VmError::native("expected a sequence of Number".to_string()));
+                    not_of_mode(NumericMode::Number, value)
                 };
                 if product {
                     accumulator.mul(value.as_ref().clone())
@@ -836,6 +808,19 @@ where
             Ok(Value::number(value))
         }
     }
+}
+
+/// A value a native takes, or an element of a sequence it takes, that isn't
+/// of the kind of number `mode` its signature says, as `Iterable<Int>` does:
+/// an internal error.
+#[cold]
+#[inline(never)]
+fn not_of_mode(mode: NumericMode, value: &Value) -> ! {
+    unreachable!(
+        "internal error: the signature promised {}, but it got {}",
+        mode.static_type(),
+        value.static_type()
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -902,15 +887,9 @@ fn register_number_helpers(env: &mut FunctionRegistry<NativeSpec>) {
                     )
                 },
                 move |args| {
-                    arity(args, 2)?;
-                    let difference = eval_binary(
-                        BinaryOperation::Sub,
-                        left,
-                        right,
-                        output,
-                        &args[0],
-                        &args[1],
-                    )?;
+                    let [first, second] = exactly(args);
+                    let difference =
+                        eval_binary(BinaryOperation::Sub, left, right, output, first, second)?;
                     unary_preserving(&[difference], output, PreservingUnary::Abs)
                 },
             );
@@ -978,8 +957,8 @@ fn unary_preserving(
     mode: NumericMode,
     operation: PreservingUnary,
 ) -> Result<Value, VmError> {
-    arity(args, 1)?;
-    match (mode, &args[0]) {
+    let [first] = exactly(args);
+    match (mode, first) {
         (NumericMode::Int, Value::Int(value)) => {
             let result = match operation {
                 PreservingUnary::Signum => value.signum(),
@@ -1010,11 +989,7 @@ fn unary_preserving(
             };
             Ok(Value::number(result))
         }
-        _ => Err(VmError::native(format!(
-            "expected {}, got {}",
-            mode.static_type(),
-            args[0].diagnostic_type()
-        ))),
+        _ => not_of_mode(mode, first),
     }
 }
 
@@ -1081,9 +1056,9 @@ fn register_integer_helpers(env: &mut FunctionRegistry<NativeSpec>) {
                 )
             },
             move |args| {
-                arity(args, 2)?;
-                let left = exact_integer(&args[0])?;
-                let right = exact_integer(&args[1])?;
+                let [first, second] = exactly(args);
+                let left = exact_integer(first)?;
+                let right = exact_integer(second)?;
                 Ok(bigint_number(operation(&left, &right)))
             },
         );
@@ -1091,15 +1066,13 @@ fn register_integer_helpers(env: &mut FunctionRegistry<NativeSpec>) {
 }
 
 fn exact_number_integer(args: &[Value]) -> Result<BigInt, VmError> {
-    arity(args, 1)?;
-    exact_integer(&args[0])
+    let [first] = exactly(args);
+    exact_integer(first)
 }
 
 fn exact_integer(value: &Value) -> Result<BigInt, VmError> {
     let Value::Number(value) = value else {
-        return Err(VmError::native(
-            "expected an exact integer Number".to_string(),
-        ));
+        not_of_mode(NumericMode::Number, value)
     };
     match value.as_ref() {
         AdvancedNumber::Int(value) => Ok(value.clone()),
@@ -1124,8 +1097,8 @@ fn register_conversions(env: &mut FunctionRegistry<NativeSpec>) {
             format!("({from}) -> Int"),
             "Converts a value to a checked i64 Int.",
             |args| {
-                arity(args, 1)?;
-                convert_to_int(&args[0]).map(Value::Int)
+                let [first] = exactly(args);
+                convert_to_int(first).map(Value::Int)
             },
         );
         declare_signature(
@@ -1134,8 +1107,8 @@ fn register_conversions(env: &mut FunctionRegistry<NativeSpec>) {
             format!("({from}) -> Float"),
             "Converts a value to a Float.",
             |args| {
-                arity(args, 1)?;
-                convert_to_float(&args[0]).map(Value::Float)
+                let [first] = exactly(args);
+                convert_to_float(first).map(Value::Float)
             },
         );
     }
@@ -1146,8 +1119,8 @@ fn register_conversions(env: &mut FunctionRegistry<NativeSpec>) {
         "(String, Int) -> Int",
         "Reads a string as an integer written in a base from 2 to 36: `int(\"101\", 2)` gives `5`, `int(\"ff\", 16)` gives `255`.",
         |args| {
-            arity(args, 2)?;
-            parse_int_in_base(&args[0], &args[1]).map(Value::Int)
+            let [first, second] = exactly(args);
+            parse_int_in_base(first, second).map(Value::Int)
         },
     );
 
@@ -1170,9 +1143,9 @@ fn register_conversions(env: &mut FunctionRegistry<NativeSpec>) {
                     )
                 },
                 move |args| {
-                    arity(args, 2)?;
-                    let left = numeric_ref(left_mode, &args[0])?;
-                    let right = numeric_ref(right_mode, &args[1])?;
+                    let [first, second] = exactly(args);
+                    let left = numeric_ref(left_mode, first)?;
+                    let right = numeric_ref(right_mode, second)?;
                     if output == NumericMode::Number {
                         let left = left.to_f64().ok_or_else(|| {
                             VmError::native("atan2 requires real Number operands".to_string())
@@ -1240,26 +1213,17 @@ fn convert_to_int(value: &Value) -> Result<i64, VmError> {
 /// 255.
 fn parse_int_in_base(text: &Value, base: &Value) -> Result<i64, VmError> {
     let Value::Int(base) = *base else {
-        return Err(VmError::native(format!(
-            "expected an Int base, got {}",
-            base.diagnostic_type()
-        )));
+        not_of_mode(NumericMode::Int, base)
     };
     let radix = u32::try_from(base)
         .ok()
         .filter(|radix| (2..=36).contains(radix))
         .ok_or_else(|| VmError::native(format!("a base is from 2 to 36, not {base}")))?;
     let Value::Object(object) = text else {
-        return Err(VmError::native(format!(
-            "expected a String, got {}",
-            text.diagnostic_type()
-        )));
+        unreachable!("internal error: the signature promised a String");
     };
     let Object::String(text) = object.as_ref() else {
-        return Err(VmError::native(format!(
-            "expected a String, got {}",
-            text.diagnostic_type()
-        )));
+        unreachable!("internal error: the signature promised a String");
     };
     let text = text.borrow();
     i64::from_str_radix(&text, radix).map_err(|err| {
