@@ -1,0 +1,8 @@
+// `is_some` and `is_none` say whether an Option holds a value, from wherever
+// the Option comes: a literal, a native's `?` form, or a function's parameter.
+// expect-output: true false true false
+// expect-output: true true true false
+let first = [1, 2].first?();
+fn holds(option) => option.is_some();
+print(Some(1).is_some(), None.is_some(), None.is_none(), Some("a").is_none);
+print(first.is_some(), %{1: 2}.get?(5).is_none(), holds(Some(2)), holds(None));

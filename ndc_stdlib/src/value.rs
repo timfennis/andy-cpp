@@ -42,8 +42,8 @@ mod inner {
         Value::None
     }
 
-    /// Returns true if the argument is `Some`.
-    #[function(signature = "<A>(A) -> Bool")]
+    /// Returns true if the option is `Some`: `Some(1).is_some()` is true, and `None.is_some()` false.
+    #[function(signature = "<T>(Option<T>) -> Bool")]
     pub fn is_some(value: Value) -> bool {
         matches!(
             value,
@@ -52,8 +52,8 @@ mod inner {
         )
     }
 
-    /// Returns true if the argument is `None`.
-    #[function(signature = "<A>(A) -> Bool")]
+    /// Returns true if the option is `None`: `None.is_none()` is true, and `Some(1).is_none()` false.
+    #[function(signature = "<T>(Option<T>) -> Bool")]
     pub fn is_none(value: Value) -> bool {
         matches!(value, Value::None)
     }

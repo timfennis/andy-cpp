@@ -1,0 +1,5 @@
+// An `Any` could hold anything, an Option or not, so it takes a cast to an
+// Option before `is_none` can ask about it.
+// expect-error: No function called 'is_none' found that matches the arguments 'Any'
+let held: Any = Some(1);
+print(held.is_none());
