@@ -18,8 +18,8 @@
 use anyhow::anyhow;
 use itertools::Itertools;
 use ndc_macros::export_module;
-use ndc_vm::VmCallable;
 use ndc_vm::value::{Object, Value};
+use ndc_vm::{ValueIter, VmCallable};
 use std::cmp::Ordering;
 
 pub(crate) fn try_sort_by<T, E>(
@@ -83,10 +83,7 @@ fn backwards(seq: &Value, name: &str) -> anyhow::Result<Box<dyn Iterator<Item = 
             _ => {}
         }
     }
-    let elements = seq
-        .iter()
-        .ok_or_else(|| anyhow!("{name} requires a sequence"))?
-        .collect_vec();
+    let elements = ValueIter::of(seq).collect_vec();
     Ok(Box::new(elements.into_iter().rev()))
 }
 
@@ -96,16 +93,18 @@ fn first_match(
     predicate: &mut VmCallable<'_>,
 ) -> anyhow::Result<Option<Value>> {
     for element in elements {
-        match predicate
-            .call(std::slice::from_ref(&element))
-            .map_err(|e| anyhow!(e))?
-        {
-            Value::Bool(true) => return Ok(Some(element)),
-            Value::Bool(false) => {}
-            _ => return Err(anyhow!("return value of predicate must be a boolean")),
+        if test(predicate, &element)? {
+            return Ok(Some(element));
         }
     }
     Ok(None)
+}
+
+/// What `predicate` says of `element`.
+fn test(predicate: &mut VmCallable<'_>, element: &Value) -> anyhow::Result<bool> {
+    predicate
+        .test(std::slice::from_ref(element))
+        .map_err(|e| anyhow!(e))
 }
 
 /// The element of `iter` that compares `better` (`Greater` for the largest)
@@ -136,9 +135,9 @@ fn extreme_name(better: Ordering) -> &'static str {
 
 #[export_module]
 mod inner {
-    use super::{backwards, extreme_name, first_match, try_sort_by, vm_try_extreme};
+    use super::{backwards, extreme_name, first_match, test, try_sort_by, vm_try_extreme};
     use itertools::Itertools;
-    use ndc_vm::VmCallable;
+    use ndc_vm::{ValueIter, VmCallable};
     use std::cmp::Ordering;
     use std::rc::Rc;
 
@@ -214,7 +213,7 @@ mod inner {
     fn extreme(seq: &Value, better: Ordering) -> anyhow::Result<Value> {
         let name = extreme_name(better);
         let Value::Object(obj) = seq else {
-            return Err(anyhow!("cannot find {name} of non-sequence"));
+            return vm_try_extreme(ValueIter::of(seq), better);
         };
         let top = match obj.as_ref() {
             Object::String(s) => {
@@ -234,26 +233,21 @@ mod inner {
             Object::MinHeap(h) if better == Ordering::Less => {
                 h.borrow().peek().map(|v| v.0.0.clone())
             }
-            _ => {
-                let iter = seq
-                    .iter()
-                    .ok_or_else(|| anyhow!("cannot find {name} of non-sequence"))?;
-                return vm_try_extreme(iter, better);
-            }
+            _ => return vm_try_extreme(ValueIter::of(seq), better),
         };
         top.ok_or_else(|| anyhow!("empty input to {name}"))
     }
 
     /// Returns the element for which the key function returns the highest value.
     #[function(signature = "<T, U>(Iterable<T>, fn(T) -> U) -> T")]
-    pub fn max_by_key(seq: Value, func: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        by_key(&seq, func, Ordering::Greater)
+    pub fn max_by_key(seq: ValueIter, func: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        by_key(seq, func, Ordering::Greater)
     }
 
     /// Returns the element for which the key function returns the lowest value.
     #[function(signature = "<T, U>(Iterable<T>, fn(T) -> U) -> T")]
-    pub fn min_by_key(seq: Value, func: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        by_key(&seq, func, Ordering::Less)
+    pub fn min_by_key(seq: ValueIter, func: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        by_key(seq, func, Ordering::Less)
     }
 
     /// Returns the maximum element using a comparator function.
@@ -264,8 +258,8 @@ mod inner {
     #[function(signature = "<T>(Iterable<T>, fn(T, T) -> Int) -> T")]
     #[function(signature = "<T>(Iterable<T>, fn(T, T) -> Float) -> T")]
     #[function(signature = "<T>(Iterable<T>, fn(T, T) -> Number) -> T")]
-    pub fn max_by(seq: Value, comp: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        by_comp(&seq, comp, Ordering::Greater)
+    pub fn max_by(seq: ValueIter, comp: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        by_comp(seq, comp, Ordering::Greater)
     }
 
     /// Returns the minimum element using a comparator function.
@@ -276,8 +270,8 @@ mod inner {
     #[function(signature = "<T>(Iterable<T>, fn(T, T) -> Int) -> T")]
     #[function(signature = "<T>(Iterable<T>, fn(T, T) -> Float) -> T")]
     #[function(signature = "<T>(Iterable<T>, fn(T, T) -> Number) -> T")]
-    pub fn min_by(seq: Value, comp: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        by_comp(&seq, comp, Ordering::Less)
+    pub fn min_by(seq: ValueIter, comp: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        by_comp(seq, comp, Ordering::Less)
     }
 
     /// Returns the lowest element in the sequence.
@@ -325,11 +319,12 @@ mod inner {
         name: &str,
         sort: impl FnOnce(&mut Vec<Value>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        // The signature says it's a list.
         let Value::Object(object) = list else {
-            return Err(anyhow::anyhow!("{name} takes a list"));
+            unreachable!("{name} takes a list");
         };
         let Object::List(cell) = object.as_ref() else {
-            return Err(anyhow::anyhow!("{name} takes a list"));
+            unreachable!("{name} takes a list");
         };
         let original = cell
             .try_borrow()
@@ -411,11 +406,8 @@ mod inner {
 
     /// Returns a sorted copy of the input sequence as a list.
     #[function(signature = "<T>(Iterable<T>) -> [T]")]
-    pub fn sorted(seq: Value) -> anyhow::Result<Value> {
-        let mut list: Vec<Value> = seq
-            .iter()
-            .ok_or_else(|| anyhow!("sorted requires a sequence"))?
-            .collect();
+    pub fn sorted(seq: ValueIter) -> anyhow::Result<Value> {
+        let mut list: Vec<Value> = seq.collect();
         try_sort_by(&mut list, |a, b| {
             a.try_cmp(b).map_err(|e: String| anyhow!(e))
         })?;
@@ -431,11 +423,8 @@ mod inner {
     #[function(signature = "<T>(Iterable<T>, fn(T, T) -> Int) -> [T]")]
     #[function(signature = "<T>(Iterable<T>, fn(T, T) -> Float) -> [T]")]
     #[function(signature = "<T>(Iterable<T>, fn(T, T) -> Number) -> [T]")]
-    pub fn sorted_by(seq: Value, comp: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        let mut list: Vec<Value> = seq
-            .iter()
-            .ok_or_else(|| anyhow!("sorted_by requires a sequence"))?
-            .collect();
+    pub fn sorted_by(seq: ValueIter, comp: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        let mut list: Vec<Value> = seq.collect();
         sort_values(&mut list, comp)?;
         Ok(Value::list(list))
     }
@@ -444,11 +433,8 @@ mod inner {
     /// element, smallest key first. Elements with equal keys keep their order, and the function
     /// runs once per element: `words.sorted_by_key(len)` gives the words shortest first.
     #[function(signature = "<T, U>(Iterable<T>, fn(T) -> U) -> [T]")]
-    pub fn sorted_by_key(seq: Value, key: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        let mut list: Vec<Value> = seq
-            .iter()
-            .ok_or_else(|| anyhow!("sorted_by_key requires a sequence"))?
-            .collect();
+    pub fn sorted_by_key(seq: ValueIter, key: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        let mut list: Vec<Value> = seq.collect();
         sort_values_by_key(&mut list, key)?;
         Ok(Value::list(list))
     }
@@ -469,7 +455,7 @@ mod inner {
     #[function(signature = "<T>(MinHeap<T>) -> Int")]
     #[function(signature = "<T>(MaxHeap<T>) -> Int")]
     pub fn len(seq: Value) -> anyhow::Result<i64> {
-        i64::try_from(size(&seq)?)
+        i64::try_from(size(&seq))
             .map_err(|_too_many| anyhow!("{seq} has more elements than an Int can count"))
     }
 
@@ -482,35 +468,27 @@ mod inner {
     #[function(signature = "<T>(Deque<T>) -> Bool")]
     #[function(signature = "<T>(MinHeap<T>) -> Bool")]
     #[function(signature = "<T>(MaxHeap<T>) -> Bool")]
-    pub fn is_empty(seq: Value) -> anyhow::Result<bool> {
-        Ok(size(&seq)? == 0)
+    pub fn is_empty(seq: Value) -> bool {
+        size(&seq) == 0
     }
 
     /// Reduces/folds the given sequence using the given combining function and a custom initial value.
     #[function(signature = "<T, A>(Iterable<T>, A, fn(A, T) -> A) -> A")]
     pub fn fold(
-        seq: Value,
+        seq: ValueIter,
         initial: Value,
         function: &mut VmCallable<'_>,
     ) -> anyhow::Result<Value> {
-        fold_iterator(
-            seq.iter()
-                .ok_or_else(|| anyhow!("fold requires a sequence"))?,
-            initial,
-            function,
-        )
+        fold_iterator(seq, initial, function)
     }
 
     /// Reduces/folds the given sequence using the given combining function.
     #[function(signature = "<T>(Iterable<T>, fn(T, T) -> T) -> T")]
-    pub fn reduce(seq: Value, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        let mut iterator = seq
-            .iter()
-            .ok_or_else(|| anyhow!("reduce requires a sequence"))?;
-        let fst = iterator
+    pub fn reduce(mut seq: ValueIter, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        let fst = seq
             .next()
             .ok_or_else(|| anyhow!("first argument to reduce must not be empty"))?;
-        fold_iterator(iterator, fst, function)
+        fold_iterator(seq, fst, function)
     }
 
     /// Folds the sequence like `fold`, but returns every intermediate accumulator instead of only
@@ -518,18 +496,12 @@ mod inner {
     /// value is not part of the result, so it has one element per element of `seq`.
     #[function(signature = "<T, A>(Iterable<T>, A, fn(A, T) -> A) -> [A]")]
     pub fn scan(
-        seq: Value,
+        seq: ValueIter,
         initial: Value,
         function: &mut VmCallable<'_>,
     ) -> anyhow::Result<Value> {
         let mut out = Vec::new();
-        scan_into(
-            seq.iter()
-                .ok_or_else(|| anyhow!("scan requires a sequence"))?,
-            initial,
-            function,
-            &mut out,
-        )?;
+        scan_into(seq, initial, function, &mut out)?;
         Ok(Value::list(out))
     }
 
@@ -537,33 +509,22 @@ mod inner {
     /// does for `fold`: `[3, 1, 4, 1, 5].scan(max)` gives `[3, 3, 4, 4, 5]`. The first element
     /// is the first step, so the result has one element per element of `seq`.
     #[function(name = "scan", signature = "<T>(Iterable<T>, fn(T, T) -> T) -> [T]")]
-    pub fn scan_first(seq: Value, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        let mut iterator = seq
-            .iter()
-            .ok_or_else(|| anyhow!("scan requires a sequence"))?;
+    pub fn scan_first(mut seq: ValueIter, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
         let mut out = Vec::new();
-        if let Some(first) = iterator.next() {
+        if let Some(first) = seq.next() {
             out.push(first.clone());
-            scan_into(iterator, first, function, &mut out)?;
+            scan_into(seq, first, function, &mut out)?;
         }
         Ok(Value::list(out))
     }
 
     /// Filters the given sequence using the `predicate`.
     #[function(signature = "<T>(Iterable<T>, fn(T) -> Bool) -> [T]")]
-    pub fn filter(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+    pub fn filter(seq: ValueIter, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
         let mut out = Vec::new();
-        for element in seq
-            .iter()
-            .ok_or_else(|| anyhow!("filter requires a sequence"))?
-        {
-            match predicate
-                .call(std::slice::from_ref(&element))
-                .map_err(|e| anyhow!(e))?
-            {
-                Value::Bool(true) => out.push(element),
-                Value::Bool(false) => {}
-                _ => return Err(anyhow!("return value of predicate must be a boolean")),
+        for element in seq {
+            if test(predicate, &element)? {
+                out.push(element);
             }
         }
         Ok(Value::list(out))
@@ -571,16 +532,11 @@ mod inner {
 
     /// Returns the number of elements in the input sequence for which the given `predicate` returns `true`.
     #[function(signature = "<T>(Iterable<T>, fn(T) -> Bool) -> Int")]
-    pub fn count(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+    pub fn count(seq: ValueIter, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
         let mut out = 0i64;
-        for element in seq
-            .iter()
-            .ok_or_else(|| anyhow!("count requires a sequence"))?
-        {
-            match predicate.call(&[element]).map_err(|e| anyhow!(e))? {
-                Value::Bool(true) => out += 1,
-                Value::Bool(false) => {}
-                _ => return Err(anyhow!("return value of predicate must be a boolean")),
+        for element in seq {
+            if test(predicate, &element)? {
+                out += 1;
             }
         }
         Ok(Value::Int(out))
@@ -588,21 +544,14 @@ mod inner {
 
     /// Returns the first element of the sequence, or results in an error if it's empty.
     #[function(signature = "<T>(Iterable<T>) -> T")]
-    pub fn first(seq: Value) -> anyhow::Result<Value> {
-        seq.iter()
-            .ok_or_else(|| anyhow!("first requires a sequence"))?
-            .next()
-            .ok_or_else(|| anyhow!("collection is empty"))
+    pub fn first(mut seq: ValueIter) -> anyhow::Result<Value> {
+        seq.next().ok_or_else(|| anyhow!("collection is empty"))
     }
 
     /// Returns the first element of the sequence, or `None` if it's empty.
     #[function(name = "first?", signature = "<T>(Iterable<T>) -> Option<T>")]
-    pub fn maybe_first(seq: Value) -> anyhow::Result<Value> {
-        Ok(Value::option(
-            seq.iter()
-                .ok_or_else(|| anyhow!("first? requires a sequence"))?
-                .next(),
-        ))
+    pub fn maybe_first(mut seq: ValueIter) -> Value {
+        Value::option(seq.next())
     }
 
     /// Returns the last element of the sequence, or results in an error if it's empty.
@@ -621,11 +570,8 @@ mod inner {
 
     /// Returns the first element the `predicate` is true for, or results in an error if there's none.
     #[function(name = "first", signature = "<T>(Iterable<T>, fn(T) -> Bool) -> T")]
-    pub fn first_where(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        let elements = seq
-            .iter()
-            .ok_or_else(|| anyhow!("first requires a sequence"))?;
-        first_match(elements, predicate)?.ok_or_else(|| anyhow!("first did not find anything"))
+    pub fn first_where(seq: ValueIter, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        first_match(seq, predicate)?.ok_or_else(|| anyhow!("first did not find anything"))
     }
 
     /// Returns the first element the `predicate` is true for, or `None` if there's none.
@@ -633,11 +579,11 @@ mod inner {
         name = "first?",
         signature = "<T>(Iterable<T>, fn(T) -> Bool) -> Option<T>"
     )]
-    pub fn maybe_first_where(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        let elements = seq
-            .iter()
-            .ok_or_else(|| anyhow!("first? requires a sequence"))?;
-        Ok(Value::option(first_match(elements, predicate)?))
+    pub fn maybe_first_where(
+        seq: ValueIter,
+        predicate: &mut VmCallable<'_>,
+    ) -> anyhow::Result<Value> {
+        Ok(Value::option(first_match(seq, predicate)?))
     }
 
     /// Returns the last element the `predicate` is true for, or results in an error if there's none.
@@ -663,25 +609,16 @@ mod inner {
 
     /// The same as `first` with a function: returns the first element the `predicate` is true for.
     #[function(signature = "<T>(Iterable<T>, fn(T) -> Bool) -> T")]
-    pub fn find(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        let elements = seq
-            .iter()
-            .ok_or_else(|| anyhow!("find requires a sequence"))?;
-        first_match(elements, predicate)?.ok_or_else(|| anyhow!("find did not find anything"))
+    pub fn find(seq: ValueIter, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        first_match(seq, predicate)?.ok_or_else(|| anyhow!("find did not find anything"))
     }
 
     /// Returns the first index of the element for which the `predicate` is true in the input sequence.
     #[function(signature = "<T>(Iterable<T>, fn(T) -> Bool) -> Int")]
-    pub fn locate(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        for (idx, element) in seq
-            .iter()
-            .ok_or_else(|| anyhow!("locate requires a sequence"))?
-            .enumerate()
-        {
-            match predicate.call(&[element]).map_err(|e| anyhow!(e))? {
-                Value::Bool(true) => return Ok(Value::Int(idx as i64)),
-                Value::Bool(false) => {}
-                _ => return Err(anyhow!("return value of predicate must be a boolean")),
+    pub fn locate(seq: ValueIter, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        for (idx, element) in seq.enumerate() {
+            if test(predicate, &element)? {
+                return Ok(Value::Int(idx as i64));
             }
         }
         Err(anyhow!("locate did not find anything"))
@@ -689,12 +626,8 @@ mod inner {
 
     /// Returns the first index of the element or produces an error
     #[function(name = "locate", signature = "<T>(Iterable<T>, T) -> Int")]
-    pub fn locate_element(seq: Value, element: Value) -> anyhow::Result<Value> {
-        for (idx, el) in seq
-            .iter()
-            .ok_or_else(|| anyhow!("locate requires a sequence"))?
-            .enumerate()
-        {
+    pub fn locate_element(seq: ValueIter, element: Value) -> anyhow::Result<Value> {
+        for (idx, el) in seq.enumerate() {
             if el == element {
                 return Ok(Value::Int(idx as i64));
             }
@@ -704,75 +637,32 @@ mod inner {
 
     /// Returns `true` if the `predicate` is true for none of the elements in `seq`.
     #[function(signature = "<T>(Iterable<T>, fn(T) -> Bool) -> Bool")]
-    pub fn none(seq: Value, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        for item in seq
-            .iter()
-            .ok_or_else(|| anyhow!("none requires a sequence"))?
-        {
-            match function.call(&[item]).map_err(|e| anyhow!(e))? {
-                Value::Bool(true) => return Ok(Value::Bool(false)),
-                Value::Bool(false) => {}
-                v => {
-                    return Err(anyhow!(
-                        "invalid return type, predicate returned {}",
-                        v.static_type()
-                    ));
-                }
-            }
-        }
-        Ok(Value::Bool(true))
+    pub fn none(seq: ValueIter, function: &mut VmCallable<'_>) -> anyhow::Result<bool> {
+        Ok(first_match(seq, function)?.is_none())
     }
 
     /// Returns `true` if the `predicate` is true for all the elements in `seq`.
     #[function(signature = "<T>(Iterable<T>, fn(T) -> Bool) -> Bool")]
-    pub fn all(seq: Value, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        for item in seq
-            .iter()
-            .ok_or_else(|| anyhow!("all requires a sequence"))?
-        {
-            match function.call(&[item]).map_err(|e| anyhow!(e))? {
-                Value::Bool(true) => {}
-                Value::Bool(false) => return Ok(Value::Bool(false)),
-                v => {
-                    return Err(anyhow!(
-                        "invalid return type, predicate returned {}",
-                        v.static_type()
-                    ));
-                }
+    pub fn all(seq: ValueIter, function: &mut VmCallable<'_>) -> anyhow::Result<bool> {
+        for item in seq {
+            if !test(function, &item)? {
+                return Ok(false);
             }
         }
-        Ok(Value::Bool(true))
+        Ok(true)
     }
 
     /// Returns `true` if the `predicate` is true for any of the elements in `seq`.
     #[function(signature = "<T>(Iterable<T>, fn(T) -> Bool) -> Bool")]
-    pub fn any(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        for item in seq
-            .iter()
-            .ok_or_else(|| anyhow!("any requires a sequence"))?
-        {
-            match predicate.call(&[item]).map_err(|e| anyhow!(e))? {
-                Value::Bool(true) => return Ok(Value::Bool(true)),
-                Value::Bool(false) => {}
-                v => {
-                    return Err(anyhow!(
-                        "invalid return type, predicate returned {}",
-                        v.static_type()
-                    ));
-                }
-            }
-        }
-        Ok(Value::Bool(false))
+    pub fn any(seq: ValueIter, predicate: &mut VmCallable<'_>) -> anyhow::Result<bool> {
+        Ok(first_match(seq, predicate)?.is_some())
     }
 
     /// Applies the function to each element in a sequence returning the result as a list.
     #[function(signature = "<T, U>(Iterable<T>, fn(T) -> U) -> [U]")]
-    pub fn map(seq: Value, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+    pub fn map(seq: ValueIter, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
         let mut out = Vec::new();
-        for item in seq
-            .iter()
-            .ok_or_else(|| anyhow!("map requires a sequence"))?
-        {
+        for item in seq {
             out.push(function.call(&[item]).map_err(|e| anyhow!(e))?);
         }
         Ok(Value::list(out))
@@ -780,31 +670,29 @@ mod inner {
 
     /// Applies a function to each item in a sequence, flattens the resulting sequences, and returns a single combined sequence.
     #[function(signature = "<T, U>(Iterable<T>, fn(T) -> Iterable<U>) -> [U]")]
-    pub fn flat_map(seq: Value, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+    pub fn flat_map(seq: ValueIter, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
         let mut out = Vec::new();
-        for item in seq
-            .iter()
-            .ok_or_else(|| anyhow!("flat_map requires a sequence"))?
-        {
+        for item in seq {
+            // The function's type says it gives a sequence.
             let result = function.call(&[item]).map_err(|e| anyhow!(e))?;
-            let inner = result
-                .iter()
-                .ok_or_else(|| anyhow!("callable argument to flat_map must return a sequence"))?;
-            out.extend(inner);
+            out.extend(ValueIter::of(&result));
         }
         Ok(Value::list(out))
     }
 
     /// Returns the first element of the sequence or the `default` value otherwise.
     #[function(signature = "<T>(Iterable<T>, T) -> T")]
-    pub fn first_or(seq: Value, default: Value) -> Value {
-        seq.iter().and_then(|mut i| i.next()).unwrap_or(default)
+    pub fn first_or(mut seq: ValueIter, default: Value) -> Value {
+        seq.next().unwrap_or(default)
     }
 
     /// Returns the first element of the sequence or the return value of the given function.
     #[function(signature = "<T>(Iterable<T>, fn() -> T) -> T")]
-    pub fn first_or_else(seq: Value, default: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        if let Some(item) = seq.iter().and_then(|mut i| i.next()) {
+    pub fn first_or_else(
+        mut seq: ValueIter,
+        default: &mut VmCallable<'_>,
+    ) -> anyhow::Result<Value> {
+        if let Some(item) = seq.next() {
             return Ok(item);
         }
         default.call(&[]).map_err(|e| anyhow!(e))
@@ -812,68 +700,44 @@ mod inner {
 
     /// Returns the elements of `seq` up to the first the `predicate` gives `false` for, as a list.
     #[function(signature = "<T>(Iterable<T>, fn(T) -> Bool) -> [T]")]
-    pub fn take_while(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+    pub fn take_while(seq: ValueIter, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
         let mut out = Vec::new();
-        for element in seq
-            .iter()
-            .ok_or_else(|| anyhow!("take_while requires a sequence"))?
-        {
-            match predicate
-                .call(std::slice::from_ref(&element))
-                .map_err(|e| anyhow!(e))?
-            {
-                Value::Bool(true) => out.push(element),
-                Value::Bool(false) => break,
-                _ => return Err(anyhow!("return value of predicate must be a boolean")),
+        for element in seq {
+            if !test(predicate, &element)? {
+                break;
             }
+            out.push(element);
         }
         Ok(Value::list(out))
     }
 
     /// Returns the elements of `seq` from the first the `predicate` gives `false` for on, as a list.
     #[function(signature = "<T>(Iterable<T>, fn(T) -> Bool) -> [T]")]
-    pub fn skip_while(seq: Value, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        let mut iter = seq
-            .iter()
-            .ok_or_else(|| anyhow!("skip_while requires a sequence"))?;
+    pub fn skip_while(mut seq: ValueIter, predicate: &mut VmCallable<'_>) -> anyhow::Result<Value> {
         let mut out = Vec::new();
-        for element in iter.by_ref() {
-            match predicate
-                .call(std::slice::from_ref(&element))
-                .map_err(|e| anyhow!(e))?
-            {
-                Value::Bool(true) => {}
-                Value::Bool(false) => {
-                    out.push(element);
-                    break;
-                }
-                _ => return Err(anyhow!("return value of predicate must be a boolean")),
+        for element in seq.by_ref() {
+            if !test(predicate, &element)? {
+                out.push(element);
+                break;
             }
         }
-        out.extend(iter);
+        out.extend(seq);
         Ok(Value::list(out))
     }
 
     /// Returns the `k` sized permutations of the given sequence `seq` as a list of lists.
     #[function(signature = "<T>(Iterable<T>, Int) -> [[T]]")]
-    pub fn permutations(seq: Value, k: usize) -> anyhow::Result<Value> {
+    pub fn permutations(seq: ValueIter, k: usize) -> anyhow::Result<Value> {
         Ok(Value::list(
-            seq.iter()
-                .ok_or_else(|| anyhow!("permutations requires a sequence"))?
-                .permutations(k)
-                .map(Value::list)
-                .collect::<Vec<Value>>(),
+            seq.permutations(k).map(Value::list).collect::<Vec<Value>>(),
         ))
     }
 
     /// Returns every order of all the elements of `seq`, as a list of lists:
     /// `[1, 2, 3].permutations` gives `[[1,2,3],[1,3,2],[2,1,3],[2,3,1],[3,1,2],[3,2,1]]`.
     #[function(name = "permutations", signature = "<T>(Iterable<T>) -> [[T]]")]
-    pub fn all_permutations(seq: Value) -> anyhow::Result<Value> {
-        let elements: Vec<Value> = seq
-            .iter()
-            .ok_or_else(|| anyhow!("permutations requires a sequence"))?
-            .collect();
+    pub fn all_permutations(seq: ValueIter) -> anyhow::Result<Value> {
+        let elements: Vec<Value> = seq.collect();
         let k = elements.len();
         Ok(Value::list(
             elements
@@ -899,15 +763,13 @@ mod inner {
 
     /// Returns all prefixes of a sequence, each as a list.
     #[function(signature = "<T>(Iterable<T>) -> [[T]]")]
-    pub fn prefixes(seq: Value) -> anyhow::Result<Value> {
+    pub fn prefixes(seq: ValueIter) -> anyhow::Result<Value> {
         Ok(Value::list(
-            seq.iter()
-                .ok_or_else(|| anyhow!("prefixes requires a sequence"))?
-                .scan(Vec::new(), |acc, item| {
-                    acc.push(item);
-                    Some(Value::list(acc.clone()))
-                })
-                .collect(),
+            seq.scan(Vec::new(), |acc, item| {
+                acc.push(item);
+                Some(Value::list(acc.clone()))
+            })
+            .collect(),
         ))
     }
 
@@ -923,11 +785,8 @@ mod inner {
 
     /// Returns all suffixes of a sequence, each as a list.
     #[function(signature = "<T>(Iterable<T>) -> [[T]]")]
-    pub fn suffixes(seq: Value) -> anyhow::Result<Value> {
-        let out: Vec<Value> = seq
-            .iter()
-            .ok_or_else(|| anyhow!("suffixes requires a sequence"))?
-            .collect();
+    pub fn suffixes(seq: ValueIter) -> anyhow::Result<Value> {
+        let out: Vec<Value> = seq.collect();
         Ok(Value::list(
             (0..out.len())
                 .map(|i| Value::list(out[i..].to_vec()))
@@ -938,17 +797,15 @@ mod inner {
     /// Transposes a sequence of lists, or of strings, turning rows into columns, and returns the result as a list of lists.
     #[function(signature = "<T>(Iterable<[T]>) -> [[T]]")]
     #[function(signature = "(Iterable<String>) -> [[String]]")]
-    pub fn transposed(seq: Value) -> anyhow::Result<Value> {
-        transpose(&seq)
+    pub fn transposed(seq: ValueIter) -> Value {
+        transpose(seq)
     }
 
     /// Returns each element paired with the next, wrapping around from the last element to the first: `[1, 2, 3]` gives `[(1, 2), (2, 3), (3, 1)]`.
     #[function(signature = "<T>(Iterable<T>) -> [(T, T)]")]
-    pub fn circular_pairwise(seq: Value) -> anyhow::Result<Value> {
+    pub fn circular_pairwise(seq: ValueIter) -> anyhow::Result<Value> {
         Ok(Value::list(
-            seq.iter()
-                .ok_or_else(|| anyhow!("circular_pairwise requires a sequence"))?
-                .collect::<Vec<_>>()
+            seq.collect::<Vec<_>>()
                 .iter()
                 .circular_tuple_windows::<(_, _)>()
                 .map(|(a, b)| Value::tuple(vec![a.clone(), b.clone()]))
@@ -958,11 +815,9 @@ mod inner {
 
     /// Returns a list of all size-2 windows in `seq`.
     #[function(signature = "<T>(Iterable<T>) -> [(T, T)]")]
-    pub fn pairwise(seq: Value) -> anyhow::Result<Value> {
+    pub fn pairwise(seq: ValueIter) -> anyhow::Result<Value> {
         Ok(Value::list(
-            seq.iter()
-                .ok_or_else(|| anyhow!("pairwise requires a sequence"))?
-                .collect::<Vec<_>>()
+            seq.collect::<Vec<_>>()
                 .windows(2)
                 .map(|w| Value::tuple(w.to_vec()))
                 .collect::<Vec<_>>(),
@@ -974,11 +829,8 @@ mod inner {
         name = "pairwise",
         signature = "<T, U>(Iterable<T>, fn(T, T) -> U) -> [U]"
     )]
-    pub fn pairwise_map(seq: Value, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        let main: Vec<Value> = seq
-            .iter()
-            .ok_or_else(|| anyhow!("pairwise requires a sequence"))?
-            .collect();
+    pub fn pairwise_map(seq: ValueIter, function: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        let main: Vec<Value> = seq.collect();
         let mut out = Vec::with_capacity(main.len().saturating_sub(1));
         for (a, b) in main.into_iter().tuple_windows() {
             out.push(function.call(&[a, b]).map_err(|e| anyhow!(e))?);
@@ -988,14 +840,12 @@ mod inner {
 
     /// Returns a list of all contiguous windows of `length` size. The windows overlap. If the `seq` is shorter than size, the iterator returns no values.
     #[function(signature = "<T>(Iterable<T>, Int) -> [[T]]")]
-    pub fn windows(seq: Value, length: usize) -> anyhow::Result<Value> {
+    pub fn windows(seq: ValueIter, length: usize) -> anyhow::Result<Value> {
         if length == 0 {
             return Err(anyhow!("window size must be non-zero"));
         }
         Ok(Value::list(
-            seq.iter()
-                .ok_or_else(|| anyhow!("windows requires a sequence"))?
-                .collect::<Vec<Value>>()
+            seq.collect::<Vec<Value>>()
                 .windows(length)
                 .map(|w| Value::list(w.to_vec()))
                 .collect::<Vec<Value>>(),
@@ -1007,23 +857,17 @@ mod inner {
     /// The powerset of a set contains all subsets including the empty set and the full input set. A powerset has length `2^n` where `n` is the length of the input set.
     /// Each list produced by this function represents a subset of the elements in the source sequence.
     #[function(signature = "<T>(Iterable<T>) -> [[T]]")]
-    pub fn subsequences(seq: Value) -> anyhow::Result<Value> {
+    pub fn subsequences(seq: ValueIter) -> anyhow::Result<Value> {
         Ok(Value::list(
-            seq.iter()
-                .ok_or_else(|| anyhow!("subsequences requires a sequence"))?
-                .powerset()
-                .map(Value::list)
-                .collect::<Vec<Value>>(),
+            seq.powerset().map(Value::list).collect::<Vec<Value>>(),
         ))
     }
 
     /// Return a list that represents the powerset of the elements of `seq` that are exactly `length` long.
     #[function(name = "subsequences", signature = "<T>(Iterable<T>, Int) -> [[T]]")]
-    pub fn subsequences_len(seq: Value, length: usize) -> anyhow::Result<Value> {
+    pub fn subsequences_len(seq: ValueIter, length: usize) -> anyhow::Result<Value> {
         Ok(Value::list(
-            seq.iter()
-                .ok_or_else(|| anyhow!("subsequences requires a sequence"))?
-                .powerset()
+            seq.powerset()
                 .filter(|x| x.len() == length)
                 .map(Value::list)
                 .collect::<Vec<Value>>(),
@@ -1038,21 +882,19 @@ mod inner {
     /// [[1,3],[1,4],[1,5],[2,3],[2,4],[2,5]]
     /// ```
     #[function(signature = "<T>(Iterable<[T]>) -> [[T]]")]
-    pub fn multi_cartesian_product(seq: Value) -> anyhow::Result<Value> {
-        cartesian_product(&seq)
+    pub fn multi_cartesian_product(seq: ValueIter) -> Value {
+        cartesian_product(seq)
     }
 
     /// Split the input sequence into evenly sized chunks. If the input length of the sequence
     /// is not dividable by the chunk_size the last chunk will contain fewer elements.
     #[function(signature = "<T>(Iterable<T>, Int) -> [[T]]")]
-    pub fn chunks(seq: Value, chunk_size: usize) -> anyhow::Result<Value> {
+    pub fn chunks(seq: ValueIter, chunk_size: usize) -> anyhow::Result<Value> {
         if chunk_size == 0 {
             return Err(anyhow!("chunk size must be non-zero"));
         }
         Ok(Value::list(
-            seq.iter()
-                .ok_or_else(|| anyhow!("chunks requires a sequence"))?
-                .chunks(chunk_size)
+            seq.chunks(chunk_size)
                 .into_iter()
                 .map(|chunk| Value::list(chunk.collect_vec()))
                 .collect_vec(),
@@ -1064,14 +906,11 @@ mod inner {
     /// `["apple", "bean", "avocado"].group_by(fn(s) => s[0])` gives
     /// `%{"a": ["apple", "avocado"], "b": ["bean"]}`.
     #[function(signature = "<T, K>(Iterable<T>, fn(T) -> K) -> %{K: [T]}")]
-    pub fn group_by(seq: Value, key: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+    pub fn group_by(seq: ValueIter, key: &mut VmCallable<'_>) -> anyhow::Result<Value> {
         use ndc_vm::hash_map::HashMap;
 
         let mut groups: HashMap<Value, Vec<Value>> = HashMap::default();
-        for element in seq
-            .iter()
-            .ok_or_else(|| anyhow!("group_by requires a sequence"))?
-        {
+        for element in seq {
             let key = key
                 .call(std::slice::from_ref(&element))
                 .map_err(|e| anyhow!(e))?;
@@ -1087,8 +926,8 @@ mod inner {
     /// Splits `seq` into runs of equal neighbours: `[1, 1, 2, 1, 1].chunk_by()` gives
     /// `[[1, 1], [2], [1, 1]]`.
     #[function(signature = "<T>(Iterable<T>) -> [[T]]")]
-    pub fn chunk_by(seq: Value) -> anyhow::Result<Value> {
-        chunk_by_with(&seq, |a, b| Ok(a == b))
+    pub fn chunk_by(seq: ValueIter) -> anyhow::Result<Value> {
+        chunk_by_with(seq, |a, b| Ok(a == b))
     }
 
     /// Splits `seq` into runs, starting a new one between two neighbours `same` gives `false`
@@ -1097,12 +936,9 @@ mod inner {
         name = "chunk_by",
         signature = "<T>(Iterable<T>, fn(T, T) -> Bool) -> [[T]]"
     )]
-    pub fn chunk_by_predicate(seq: Value, same: &mut VmCallable<'_>) -> anyhow::Result<Value> {
-        chunk_by_with(&seq, |a, b| {
-            match same.call(&[a.clone(), b.clone()]).map_err(|e| anyhow!(e))? {
-                Value::Bool(same) => Ok(same),
-                _ => Err(anyhow!("return value of predicate must be a boolean")),
-            }
+    pub fn chunk_by_predicate(seq: ValueIter, same: &mut VmCallable<'_>) -> anyhow::Result<Value> {
+        chunk_by_with(seq, |a, b| {
+            same.test(&[a.clone(), b.clone()]).map_err(|e| anyhow!(e))
         })
     }
 
@@ -1128,11 +964,14 @@ mod inner {
 
 /// The number of elements of a collection whose size is known, which `len` and `is_empty` take:
 /// a string's is its number of characters.
-fn size(seq: &Value) -> anyhow::Result<u128> {
-    let unknown = || anyhow!("cannot determine the length of {}", seq.static_type());
-    let Value::Object(obj) = seq else {
-        return Err(unknown());
+fn size(seq: &Value) -> u128 {
+    let unknown = || -> ! {
+        unreachable!(
+            "the signatures of `len` and `is_empty` don't take {}",
+            seq.static_type()
+        )
     };
+    let Value::Object(obj) = seq else { unknown() };
     let size = match obj.as_ref() {
         Object::List(l) => l.borrow().len(),
         Object::Deque(d) => d.borrow().len(),
@@ -1140,23 +979,20 @@ fn size(seq: &Value) -> anyhow::Result<u128> {
         Object::Map { entries, .. } => entries.borrow().len(),
         Object::MinHeap(h) => h.borrow().len(),
         Object::MaxHeap(h) => h.borrow().len(),
-        Object::Range(range) => return Ok(range.len()),
-        _ => return Err(unknown()),
+        Object::Range(range) => return range.len(),
+        _ => unknown(),
     };
-    Ok(size as u128)
+    size as u128
 }
 
 /// The runs of `seq`, a new one starting between two neighbours `same` gives `false` for.
 fn chunk_by_with(
-    seq: &Value,
+    seq: ValueIter,
     mut same: impl FnMut(&Value, &Value) -> anyhow::Result<bool>,
 ) -> anyhow::Result<Value> {
     let mut chunks = Vec::new();
     let mut chunk: Vec<Value> = Vec::new();
-    for element in seq
-        .iter()
-        .ok_or_else(|| anyhow!("chunk_by requires a sequence"))?
-    {
+    for element in seq {
         if let Some(last) = chunk.last()
             && !same(last, &element)?
         {
@@ -1170,52 +1006,33 @@ fn chunk_by_with(
     Ok(Value::list(chunks))
 }
 
-fn transpose(seq: &Value) -> anyhow::Result<Value> {
-    let main: Vec<Value> = seq
-        .iter()
-        .ok_or_else(|| anyhow!("transposed requires a sequence"))?
-        .collect();
-    let mut iterators: Vec<Box<dyn Iterator<Item = Value>>> = Vec::new();
-    for elem in main {
-        iterators.push(Box::new(elem.iter().ok_or_else(|| {
-            anyhow!("elements of transposed sequence must be iterable")
-        })?));
-    }
+/// The columns of `seq`, whose elements the signatures of `transposed` say are sequences.
+fn transpose(seq: ValueIter) -> Value {
+    let mut iterators = seq.map(|row| ValueIter::of(&row)).collect_vec();
     let mut out = Vec::new();
     loop {
-        let row: Vec<Value> = iterators.iter_mut().filter_map(|i| i.next()).collect();
+        let row: Vec<Value> = iterators.iter_mut().filter_map(Iterator::next).collect();
         if row.is_empty() {
-            return Ok(Value::list(out));
+            return Value::list(out);
         }
         out.push(Value::list(row));
     }
 }
 
-fn cartesian_product(seq: &Value) -> anyhow::Result<Value> {
-    let mut iterators = Vec::new();
-    for elem in seq
-        .iter()
-        .ok_or_else(|| anyhow!("multi_cartesian_product requires a sequence"))?
-    {
-        let inner: Vec<Value> = elem
-            .iter()
-            .ok_or_else(|| anyhow!("elements of sequence must be iterable"))?
-            .collect_vec();
-        iterators.push(inner.into_iter());
-    }
-    Ok(Value::list(
-        iterators
-            .into_iter()
+/// Each list of one element of each element of `seq`, which the signature of
+/// `multi_cartesian_product` says are lists.
+fn cartesian_product(seq: ValueIter) -> Value {
+    Value::list(
+        seq.map(|elem| ValueIter::of(&elem).collect_vec().into_iter())
             .multi_cartesian_product()
             .map(Value::list)
             .collect_vec(),
-    ))
+    )
 }
-
-fn by_key(seq: &Value, func: &mut VmCallable<'_>, better: Ordering) -> anyhow::Result<Value> {
+fn by_key(seq: ValueIter, func: &mut VmCallable<'_>, better: Ordering) -> anyhow::Result<Value> {
     let mut best_value: Option<Value> = None;
     let mut best_key: Option<Value> = None;
-    for value in seq.iter().ok_or_else(|| anyhow!("sequence is required"))? {
+    for value in seq {
         let new_key = func
             .call(std::slice::from_ref(&value))
             .map_err(|e| anyhow!(e))?;
@@ -1236,9 +1053,9 @@ fn by_key(seq: &Value, func: &mut VmCallable<'_>, better: Ordering) -> anyhow::R
     best_value.ok_or_else(|| anyhow!("sequence was empty"))
 }
 
-fn by_comp(seq: &Value, comp: &mut VmCallable<'_>, better: Ordering) -> anyhow::Result<Value> {
+fn by_comp(seq: ValueIter, comp: &mut VmCallable<'_>, better: Ordering) -> anyhow::Result<Value> {
     let mut best: Option<Value> = None;
-    for value in seq.iter().ok_or_else(|| anyhow!("sequence is required"))? {
+    for value in seq {
         let is_better = match &best {
             None => true,
             Some(current) => {
@@ -1283,20 +1100,18 @@ fn scan_into(
 }
 
 pub mod extra {
+    use crate::exactly;
     use ndc_core::FunctionRegistry;
-    use ndc_vm::NativeSpec;
     use ndc_vm::error::VmError;
     use ndc_vm::value::{NativeFunc, Object, Value};
+    use ndc_vm::{NativeSpec, ValueIter};
     use std::rc::Rc;
 
     pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
         // Every tuple, the empty one too, has a length.
-        let tuple_len = |args: &[Value]| match args {
-            [Value::Object(object)] => match object.as_ref() {
-                Object::Tuple(values) => Ok(Value::Int(values.len() as i64)),
-                _ => Err(VmError::native("len of a tuple takes a tuple")),
-            },
-            _ => Err(VmError::native("len of a tuple takes a tuple")),
+        let tuple_len = |args: &[Value]| {
+            let [tuple] = exactly(args);
+            Ok(Value::Int(elements(tuple).len() as i64))
         };
         env.declare_global_fn(NativeSpec::with_signature(
             "len",
@@ -1378,56 +1193,57 @@ pub mod extra {
         ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"][..count].to_vec()
     }
 
+    /// The elements of `value`, a tuple, as the signatures of the natives
+    /// here say it is: `(1, "a")` gives `[1, "a"]`.
+    fn elements(value: &Value) -> &[Value] {
+        match value {
+            Value::Object(object) if let Object::Tuple(values) = object.as_ref() => values,
+            _ => unreachable!(
+                "a tuple's signature promised a tuple, but it got {}",
+                value.static_type()
+            ),
+        }
+    }
+
     /// The tuple in `args` with its elements in reverse order.
     fn reverse(args: &[Value]) -> Result<Value, VmError> {
-        let [Value::Object(object)] = args else {
-            return Err(VmError::native("expected one tuple"));
-        };
-        let Object::Tuple(values) = object.as_ref() else {
-            return Err(VmError::native("expected a tuple"));
-        };
-        Ok(Value::tuple(values.iter().rev().cloned().collect()))
+        let [tuple] = exactly(args);
+        Ok(Value::tuple(
+            elements(tuple).iter().rev().cloned().collect(),
+        ))
     }
 
     const ZIP_DOCUMENTATION: &str = "Zips two or more sequences together into a list of tuples. The result length is the minimum length of the inputs.";
 
     /// The tuple of the elements of the two tuples in `args`, in order.
     fn concatenate(args: &[Value]) -> Result<Value, VmError> {
-        let [Value::Object(left), Value::Object(right)] = args else {
-            return Err(VmError::native("expected two tuples".to_string()));
-        };
-        let (Object::Tuple(left), Object::Tuple(right)) = (left.as_ref(), right.as_ref()) else {
-            return Err(VmError::native("expected two tuples".to_string()));
-        };
-        Ok(Value::tuple(left.iter().chain(right).cloned().collect()))
+        let [left, right] = exactly(args);
+        Ok(Value::tuple(
+            elements(left)
+                .iter()
+                .chain(elements(right))
+                .cloned()
+                .collect(),
+        ))
     }
 
-    /// The first or last element of the tuple in `args`.
+    /// The first or last element of the tuple in `args`, which its signature,
+    /// `(A, ..R)` or `(..R, A)`, says has one.
     fn tuple_end(args: &[Value], first: bool) -> Result<Value, VmError> {
-        let [Value::Object(object)] = args else {
-            return Err(VmError::native("expected one tuple".to_string()));
-        };
-        let Object::Tuple(values) = object.as_ref() else {
-            return Err(VmError::native("expected a tuple".to_string()));
-        };
+        let [tuple] = exactly(args);
+        let values = elements(tuple);
         let end = if first { values.first() } else { values.last() };
-        end.cloned()
-            .ok_or_else(|| VmError::native("the tuple is empty".to_string()))
+        Ok(end
+            .expect("internal error: the signature promised a tuple with an element")
+            .clone())
     }
 
+    /// The tuples of the elements at each position of the sequences in
+    /// `args`, of which there are as many as the overload takes.
     fn zip(args: &[Value]) -> Result<Value, VmError> {
-        if args.len() < 2 {
-            return Err(VmError::native(
-                "zip must be called with 2 or more arguments".to_string(),
-            ));
-        }
         // The iterators are stepped together, so an endless one like `1..`
         // stops with the others.
-        let mut iters = args
-            .iter()
-            .map(|arg| arg.iter())
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| VmError::native("zip requires sequences".to_string()))?;
+        let mut iters = args.iter().map(ValueIter::of).collect::<Vec<_>>();
         let mut result = Vec::new();
         'zipping: loop {
             let mut tuple = Vec::with_capacity(iters.len());

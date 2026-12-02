@@ -3,6 +3,7 @@ use ndc_vm::value::{Object, Value};
 #[ndc_macros::export_module]
 mod inner {
     use itertools::Itertools;
+    use ndc_vm::ValueIter;
     use std::rc::Rc;
 
     use anyhow::anyhow;
@@ -10,12 +11,8 @@ mod inner {
 
     /// Converts any sequence into a list
     #[function(signature = "<T>(Iterable<T>) -> [T]")]
-    pub fn list(seq: Value) -> anyhow::Result<Value> {
-        Ok(Value::list(
-            seq.iter()
-                .ok_or_else(|| anyhow!("list requires a sequence"))?
-                .collect::<Vec<_>>(),
-        ))
+    pub fn list(seq: ValueIter) -> Value {
+        Value::list(seq.collect::<Vec<_>>())
     }
 
     /// Returns `true` if the list contains the given element.
@@ -217,9 +214,9 @@ mod inner {
 }
 
 pub mod ops {
+    use crate::exactly;
     use ndc_core::FunctionRegistry;
     use ndc_vm::NativeSpec;
-    use ndc_vm::error::VmError;
     use ndc_vm::value::{NativeFunc, Object, Value};
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -229,21 +226,18 @@ pub mod ops {
         register_list_append(env);
     }
 
-    /// The list object and the elements of the `side` operand of `operator`.
-    fn list_operand<'a>(
-        operator: &str,
-        side: &str,
-        value: &'a Value,
-    ) -> Result<(&'a Rc<Object>, &'a RefCell<Vec<Value>>), VmError> {
+    /// The list object and the elements of an operand of `++` or `++=`,
+    /// which their signatures say is a list.
+    fn list_operand(value: &Value) -> (&Rc<Object>, &RefCell<Vec<Value>>) {
         if let Value::Object(object) = value
             && let Object::List(elements) = object.as_ref()
         {
-            return Ok((object, elements));
+            return (object, elements);
         }
-        Err(VmError::native(format!(
-            "{operator} {side} requires a list, got {}",
+        unreachable!(
+            "the signature promised a list, but it got {}",
             value.static_type()
-        )))
+        )
     }
 
     fn register_list_concat(env: &mut FunctionRegistry<NativeSpec>) {
@@ -253,14 +247,9 @@ pub mod ops {
             "<T>([T], [T]) -> [T]",
             move || {
                 NativeFunc::Simple(Box::new(|args| {
-                    let [left, right] = args else {
-                        return Err(VmError::native(format!(
-                            "++ requires exactly 2 arguments, got {}",
-                            args.len()
-                        )));
-                    };
-                    let (left_obj, left_cell) = list_operand("++", "left", left)?;
-                    let (_, right_cell) = list_operand("++", "right", right)?;
+                    let [left, right] = exactly(args);
+                    let (left_obj, left_cell) = list_operand(left);
+                    let (_, right_cell) = list_operand(right);
 
                     if Rc::strong_count(left_obj) == 1 {
                         left_cell
@@ -289,14 +278,9 @@ pub mod ops {
             "<T>([T], [T]) -> [T]",
             move || {
                 NativeFunc::Simple(Box::new(|args| {
-                    let [left, right] = args else {
-                        return Err(VmError::native(format!(
-                            "++= requires exactly 2 arguments, got {}",
-                            args.len()
-                        )));
-                    };
-                    let (left_obj, left_cell) = list_operand("++=", "left", left)?;
-                    let (right_obj, right_cell) = list_operand("++=", "right", right)?;
+                    let [left, right] = exactly(args);
+                    let (left_obj, left_cell) = list_operand(left);
+                    let (right_obj, right_cell) = list_operand(right);
 
                     if Rc::ptr_eq(left_obj, right_obj) {
                         left_cell.borrow_mut().extend_from_within(..);

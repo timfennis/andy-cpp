@@ -1,4 +1,5 @@
 use ndc_macros::export_module;
+use ndc_vm::ValueIter;
 use ndc_vm::value::{Value, VmString};
 
 use std::rc::Rc;
@@ -7,11 +8,10 @@ type StringRepr = Rc<VmString>;
 
 use anyhow::{Context, anyhow};
 
-pub fn join_to_string(list: &Value, sep: &str) -> anyhow::Result<String> {
+/// The elements of `iter` written one after the other with `sep` between
+/// them: `1`, `2` with `", "` give `"1, 2"`.
+pub fn join_to_string(mut iter: impl Iterator<Item = Value>, sep: &str) -> anyhow::Result<String> {
     use std::fmt::Write;
-    let mut iter = list
-        .iter()
-        .ok_or_else(|| anyhow!("join requires a sequence"))?;
     match iter.next() {
         None => Ok(String::new()),
         Some(first) => {
@@ -139,8 +139,8 @@ mod inner {
 
     /// Joins elements of the sequence into a single string using `sep` as the separator.
     #[function(signature = "<T>(Iterable<T>, String) -> String")]
-    pub fn join(list: Value, sep: &str) -> anyhow::Result<String> {
-        join_to_string(&list, sep)
+    pub fn join(list: ValueIter, sep: &str) -> anyhow::Result<String> {
+        join_to_string(list, sep)
     }
 
     /// Splits the string into paragraphs, using blank lines as separators.
@@ -151,8 +151,8 @@ mod inner {
 
     /// Joins paragraphs into a single string, inserting blank lines between them.
     #[function(signature = "<T>(Iterable<T>) -> String")]
-    pub fn unparagraphs(list: Value) -> anyhow::Result<String> {
-        join_to_string(&list, "\n\n")
+    pub fn unparagraphs(list: ValueIter) -> anyhow::Result<String> {
+        join_to_string(list, "\n\n")
     }
 
     /// Splits the string into lines, using newline characters as separators.
@@ -163,8 +163,8 @@ mod inner {
 
     /// Joins lines into a single string, inserting newline characters between them.
     #[function(signature = "<T>(Iterable<T>) -> String")]
-    pub fn unlines(list: Value) -> anyhow::Result<String> {
-        join_to_string(&list, "\n")
+    pub fn unlines(list: ValueIter) -> anyhow::Result<String> {
+        join_to_string(list, "\n")
     }
 
     /// Splits the string into words, using whitespace as the separator.
@@ -175,8 +175,8 @@ mod inner {
 
     /// Joins words into a single string, separating them with spaces.
     #[function(signature = "<T>(Iterable<T>) -> String")]
-    pub fn unwords(list: Value) -> anyhow::Result<String> {
-        join_to_string(&list, " ")
+    pub fn unwords(list: ValueIter) -> anyhow::Result<String> {
+        join_to_string(list, " ")
     }
 
     /// Splits the string by whitespace into a list of substrings.

@@ -1,8 +1,9 @@
+use crate::exactly;
 use ndc_core::{ANY_INDEX, FunctionRegistry, StaticType};
 use ndc_vm::Vm;
 use ndc_vm::error::VmError;
 use ndc_vm::value::{Function, MapDefault, NativeFunc, Object, Value};
-use ndc_vm::{NativeOp, NativeSpec};
+use ndc_vm::{NativeOp, NativeSpec, ValueIter};
 use std::rc::Rc;
 
 pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
@@ -12,12 +13,7 @@ pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
 
 fn make_get_func() -> NativeFunc {
     NativeFunc::WithVm(Box::new(|args: &[Value], vm: &mut Vm| {
-        let [container, index_value] = args else {
-            return Err(VmError::native(format!(
-                "[] requires exactly 2 arguments, got {}",
-                args.len()
-            )));
-        };
+        let [container, index_value] = exactly(args);
         vm_get_at_index(container, index_value, vm)
     }))
 }
@@ -29,24 +25,14 @@ fn make_get_func() -> NativeFunc {
 /// into a `Vec<Value>` on every call.
 fn make_get_func_simple() -> NativeFunc {
     NativeFunc::Simple(Box::new(|args: &[Value]| {
-        let [container, index_value] = args else {
-            return Err(VmError::native(format!(
-                "[] requires exactly 2 arguments, got {}",
-                args.len()
-            )));
-        };
+        let [container, index_value] = exactly(args);
         vm_get_at_index_simple(container, index_value)
     }))
 }
 
 fn make_set_func() -> NativeFunc {
     NativeFunc::Simple(Box::new(|args: &[Value]| {
-        let [container, index_value, rhs] = args else {
-            return Err(VmError::native(format!(
-                "[]= requires exactly 3 arguments, got {}",
-                args.len()
-            )));
-        };
+        let [container, index_value, rhs] = exactly(args);
         vm_set_at_index(container, index_value, rhs.clone())?;
         Ok(Value::unit())
     }))
@@ -369,90 +355,65 @@ fn vm_get_at_index_simple(container: &Value, index_value: &Value) -> Result<Valu
     }
 }
 
+/// `container[index_value] = rhs`, for the overloads of `[]=` that the VM
+/// doesn't run as an instruction of its own: a slice of a list, a string, a map.
+/// Their signatures say what `container` and `rhs` are.
 fn vm_set_at_index(container: &Value, index_value: &Value, rhs: Value) -> Result<(), VmError> {
-    let Some(size) = vm_sequence_length(container) else {
-        return Err(VmError::native(format!(
-            "cannot insert into {} at index",
-            container.static_type()
-        )));
+    let unexpected = |value: &Value| -> ! {
+        unreachable!("the signatures of `[]=` don't take {}", value.static_type())
     };
-    match container {
-        Value::Object(obj) => match obj.as_ref() {
-            Object::List(list) => {
-                let borrow_list = || {
-                    list.try_borrow_mut().map_err(|_borrow_err| {
-                        VmError::native("Mutation error: you cannot mutate a value in a list while you're iterating over this list")
-                    })
-                };
-                match extract_vm_offset(index_value, container, size)? {
-                    VmOffset::Element(idx) => {
-                        borrow_list()?[idx] = rhs;
-                    }
-                    VmOffset::Range(from, to) => {
-                        // Any sequence goes in a slice: a list, a tuple, a
-                        // range or a deque. It's read before the list is
-                        // changed, as it may be the list itself: `xs[0..1] = xs`.
-                        let rhs_vec: Vec<Value> = rhs
-                            .iter()
-                            .ok_or_else(|| {
-                                VmError::native("cannot assign non-sequence to list slice")
-                            })?
-                            .collect();
-                        let mut list = borrow_list()?;
-                        let tail: Vec<Value> = list.drain(from..).collect();
-                        list.extend(rhs_vec);
-                        list.extend_from_slice(&tail[(to - from)..]);
-                    }
+    let (Value::Object(obj), Some(size)) = (container, vm_sequence_length(container)) else {
+        unexpected(container)
+    };
+    match obj.as_ref() {
+        Object::List(list) => {
+            let borrow_list = || {
+                list.try_borrow_mut().map_err(|_borrow_err| {
+                    VmError::native("Mutation error: you cannot mutate a value in a list while you're iterating over this list")
+                })
+            };
+            match extract_vm_offset(index_value, container, size)? {
+                VmOffset::Element(idx) => {
+                    borrow_list()?[idx] = rhs;
+                }
+                VmOffset::Range(from, to) => {
+                    // Any sequence goes in a slice: a list, a tuple, a
+                    // range or a deque. It's read before the list is
+                    // changed, as it may be the list itself: `xs[0..1] = xs`.
+                    let rhs_vec: Vec<Value> = ValueIter::of(&rhs).collect();
+                    let mut list = borrow_list()?;
+                    let tail: Vec<Value> = list.drain(from..).collect();
+                    list.extend(rhs_vec);
+                    list.extend_from_slice(&tail[(to - from)..]);
                 }
             }
-            Object::String(s) => {
-                let rhs_str = match &rhs {
-                    Value::Object(o) => match o.as_ref() {
-                        Object::String(r) => r.borrow().clone(),
-                        _ => {
-                            return Err(VmError::native(format!(
-                                "cannot insert {} into a string",
-                                rhs.static_type()
-                            )));
-                        }
-                    },
-                    _ => {
-                        return Err(VmError::native(format!(
-                            "cannot insert {} into a string",
-                            rhs.static_type()
-                        )));
-                    }
-                };
-                let mut s = s.borrow_mut();
-                match extract_vm_offset(index_value, container, size)? {
-                    VmOffset::Element(idx) => {
-                        let from = char_index_to_byte_offset(&s, idx);
-                        let to = char_index_to_byte_offset(&s, idx + 1);
-                        s.replace_range(from..to, &rhs_str);
-                    }
-                    VmOffset::Range(from, to) => {
-                        let from = char_index_to_byte_offset(&s, from);
-                        let to = char_index_to_byte_offset(&s, to);
-                        s.replace_range(from..to, &rhs_str);
-                    }
-                }
-            }
-            Object::Map { entries, .. } => {
-                entries.borrow_mut().insert(index_value.clone(), rhs);
-            }
-            _ => {
-                return Err(VmError::native(format!(
-                    "cannot insert into {} at index",
-                    container.static_type()
-                )));
-            }
-        },
-        _ => {
-            return Err(VmError::native(format!(
-                "cannot insert into {} at index",
-                container.static_type()
-            )));
         }
+        Object::String(s) => {
+            let Value::Object(o) = &rhs else {
+                unexpected(&rhs)
+            };
+            let Object::String(r) = o.as_ref() else {
+                unexpected(&rhs)
+            };
+            let rhs_str = r.borrow().clone();
+            let mut s = s.borrow_mut();
+            match extract_vm_offset(index_value, container, size)? {
+                VmOffset::Element(idx) => {
+                    let from = char_index_to_byte_offset(&s, idx);
+                    let to = char_index_to_byte_offset(&s, idx + 1);
+                    s.replace_range(from..to, &rhs_str);
+                }
+                VmOffset::Range(from, to) => {
+                    let from = char_index_to_byte_offset(&s, from);
+                    let to = char_index_to_byte_offset(&s, to);
+                    s.replace_range(from..to, &rhs_str);
+                }
+            }
+        }
+        Object::Map { entries, .. } => {
+            entries.borrow_mut().insert(index_value.clone(), rhs);
+        }
+        _ => unexpected(container),
     }
     Ok(())
 }

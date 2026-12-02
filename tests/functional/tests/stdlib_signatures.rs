@@ -17,7 +17,6 @@ const SKIPPED: &[&str] = &[
     "panic",
     "docs",
     "[any]",
-    "zip",
 ];
 
 /// What a runtime error about a value's type says, as opposed to one about
@@ -25,19 +24,9 @@ const SKIPPED: &[&str] = &[
 /// argument errors the stdlib's macros and operators make.
 const TYPE_ERRORS: &[&str] = &[
     "cannot compare",
-    "requires a sequence",
-    "sequence is required",
-    "expected a sequence",
-    "must return a number",
-    "cannot determine the length",
-    "is not supported for",
-    "must be iterable",
     "cannot convert",
-    "cannot use non-range iterator",
     "cannot unpack",
     "mismatched types",
-    "expected a tuple",
-    "expected one tuple",
     "expected the function to return",
 ];
 
@@ -356,8 +345,8 @@ fn an_error_about_a_type_is_told_from_one_about_a_value() {
         "expected (Int, Int), got (Int, String)",
         "expected 2 arguments, got 3",
         "cannot compare Int and String",
-        "sum requires a sequence",
-        "comparator must return a number, got Bool",
+        "cannot convert List to Int",
+        "expected the function to return Bool but it returned Int",
         "mismatched types: expected Bool, found Int",
     ] {
         assert!(is_about_a_type(about_a_type), "{about_a_type}");

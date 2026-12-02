@@ -311,11 +311,19 @@ impl LazyCursor {
 /// What runs the functions the steps of a lazy sequence call.
 trait Calls {
     fn call(&mut self, function: &Function, arguments: &[Value]) -> Result<Value, VmError>;
+
+    /// What `predicate`, a function its type says gives a `Bool`, says of
+    /// `value`.
+    fn test(&mut self, predicate: &Function, value: &Value) -> Result<bool, VmError>;
 }
 
 impl Calls for Vm {
     fn call(&mut self, function: &Function, arguments: &[Value]) -> Result<Value, VmError> {
         self.call_callback(function.clone(), arguments)
+    }
+
+    fn test(&mut self, predicate: &Function, value: &Value) -> Result<bool, VmError> {
+        self.call_predicate(predicate.clone(), std::slice::from_ref(value))
     }
 }
 
@@ -327,6 +335,10 @@ impl Calls for NoCalls {
         unreachable!(
             "internal error: a lazy sequence whose steps call functions is read with the VM"
         )
+    }
+
+    fn test(&mut self, _predicate: &Function, _value: &Value) -> Result<bool, VmError> {
+        unreachable!("a lazy sequence whose steps call functions is read with the VM")
     }
 }
 
@@ -347,7 +359,7 @@ fn pull(
         },
         Stage::Filter(function) => {
             while let Some(value) = pull(source, before, vm)? {
-                if predicate(vm, function, &value)? {
+                if vm.test(function, &value)? {
                     return Ok(Some(value));
                 }
             }
@@ -360,20 +372,15 @@ fn pull(
             let Some(value) = pull(source, before, vm)? else {
                 return Ok(None);
             };
-            let elements = vm.call(function, &[value])?;
-            *inner = Some(elements.iter().ok_or_else(|| {
-                VmError::native(format!(
-                    "flat_map's function gave {}, which isn't a sequence",
-                    elements.static_type()
-                ))
-            })?);
+            // The function's type says it gives a sequence.
+            *inner = Some(ValueIter::of(&vm.call(function, &[value])?));
         },
         Stage::TakeWhile { function, done } => {
             if *done {
                 return Ok(None);
             }
             match pull(source, before, vm)? {
-                Some(value) if predicate(vm, function, &value)? => Ok(Some(value)),
+                Some(value) if vm.test(function, &value)? => Ok(Some(value)),
                 _ => {
                     *done = true;
                     Ok(None)
@@ -382,7 +389,7 @@ fn pull(
         }
         Stage::SkipWhile { function, skipping } => {
             while let Some(value) = pull(source, before, vm)? {
-                if !*skipping || !predicate(vm, function, &value)? {
+                if !*skipping || !vm.test(function, &value)? {
                     *skipping = false;
                     return Ok(Some(value));
                 }
@@ -483,16 +490,5 @@ impl Combinations {
             }
         }
         Ok(true)
-    }
-}
-
-/// What `function` says of `value`: a `Bool`, as its type promises.
-fn predicate(vm: &mut impl Calls, function: &Function, value: &Value) -> Result<bool, VmError> {
-    match vm.call(function, std::slice::from_ref(value))? {
-        Value::Bool(answer) => Ok(answer),
-        other => Err(VmError::native(format!(
-            "expected the function to give a Bool, but it gave {}",
-            other.static_type()
-        ))),
     }
 }

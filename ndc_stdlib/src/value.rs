@@ -7,19 +7,15 @@ mod inner {
 
     /// Returns the documentation string for a function, or an empty string if none is available.
     #[function(signature = "<R>(fn(*) -> R) -> String")]
-    pub fn docs(value: Value) -> anyhow::Result<String> {
+    pub fn docs(value: Value) -> String {
         match &value {
-            Value::Object(obj) => match obj.as_ref() {
-                Object::Function(f) => Ok(f.documentation().unwrap_or("").to_string()),
-                _ => Err(anyhow::anyhow!(
-                    "docs requires a function, got {}",
-                    value.static_type()
-                )),
-            },
-            _ => Err(anyhow::anyhow!(
-                "docs requires a function, got {}",
+            Value::Object(obj) if let Object::Function(f) = obj.as_ref() => {
+                f.documentation().unwrap_or("").to_string()
+            }
+            _ => unreachable!(
+                "the signature of docs promised a function, but it got {}",
                 value.static_type()
-            )),
+            ),
         }
     }
 
@@ -65,27 +61,13 @@ mod inner {
     /// Extracts the value from an Option or errors if it's None
     #[function(signature = "<T>(Option<T>) -> T")]
     pub fn unwrap(value: Value) -> anyhow::Result<Value> {
-        match value {
-            Value::Object(obj) => match obj.as_ref() {
-                Object::Some(inner) => Ok(inner.clone()),
-                _ => Err(anyhow::anyhow!("incorrect argument to unwrap")),
-            },
-            Value::None => Err(anyhow::anyhow!("option was none")),
-            _ => Err(anyhow::anyhow!("incorrect argument to unwrap")),
-        }
+        contents(&value).ok_or_else(|| anyhow::anyhow!("option was none"))
     }
 
     /// Extracts the value from an Option, returning `default` when it is `None`.
     #[function(signature = "<T>(Option<T>, T) -> T")]
-    pub fn unwrap_or(value: Value, default: Value) -> anyhow::Result<Value> {
-        match value {
-            Value::Object(obj) => match obj.as_ref() {
-                Object::Some(inner) => Ok(inner.clone()),
-                _ => Err(anyhow::anyhow!("incorrect argument to unwrap_or")),
-            },
-            Value::None => Ok(default),
-            _ => Err(anyhow::anyhow!("incorrect argument to unwrap_or")),
-        }
+    pub fn unwrap_or(value: Value, default: Value) -> Value {
+        contents(&value).unwrap_or(default)
     }
 
     /// Returns a shallow copy of the given value.
@@ -102,5 +84,18 @@ mod inner {
     #[function(signature = "<T>(T) -> T")]
     pub fn deepcopy(value: Value) -> Value {
         value.deep_copy()
+    }
+}
+
+/// What `option`, an `Option` as the signature of the native that takes it
+/// says, holds: `Some(1)` holds `1`, `None` nothing.
+fn contents(option: &Value) -> Option<Value> {
+    match option {
+        Value::None => None,
+        Value::Object(object) if let Object::Some(inner) = object.as_ref() => Some(inner.clone()),
+        _ => unreachable!(
+            "the signature promised an Option, but it got {}",
+            option.static_type()
+        ),
     }
 }

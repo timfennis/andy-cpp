@@ -41,13 +41,8 @@ mod inner {
     ///
     /// Note: this currently does consume iterators
     #[function(signature = "<T>(Iterable<T>) -> [T]")]
-    pub fn shuffled(list: Value) -> anyhow::Result<Value> {
-        Ok(Value::list(
-            list.iter()
-                .ok_or_else(|| anyhow::anyhow!("shuffled requires a sequence"))?
-                .collect_vec()
-                .tap_mut(|v| v.shuffle(&mut rand::rng())),
-        ))
+    pub fn shuffled(list: ndc_vm::ValueIter) -> Value {
+        Value::list(list.collect_vec().tap_mut(|v| v.shuffle(&mut rand::rng())))
     }
 
     #[function(name = "randf")]

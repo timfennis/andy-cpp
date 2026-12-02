@@ -1316,6 +1316,21 @@ impl Vm {
         Ok(std::mem::replace(&mut self.stack[callee], Value::None))
     }
 
+    /// Calls `predicate`, a function whose type says it gives a `Bool`, as
+    /// `filter`'s `fn(T) -> Bool` does, with `args`, and returns what it
+    /// says: `fn(x) => x > 1` gives `false` for `1`. The analyser only
+    /// passes a function of that type, and the call of a checked function
+    /// converts what it returns to a `Bool`, so anything else panics.
+    pub fn call_predicate(&mut self, predicate: Function, args: &[Value]) -> Result<bool, VmError> {
+        match self.call_callback(predicate, args)? {
+            Value::Bool(answer) => Ok(answer),
+            other => panic!(
+                "internal error: a predicate's type says it gives a Bool, but it gave {}",
+                other.static_type()
+            ),
+        }
+    }
+
     /// The value of the program's last expression, once it ran: unit if
     /// that's a `;`-statement or a declaration.
     pub fn last_value(&self) -> Value {
@@ -1619,6 +1634,12 @@ impl VmCallable<'_> {
     /// parent VM.
     pub fn call(&mut self, args: &[Value]) -> Result<Value, VmError> {
         self.vm.call_callback(self.function.clone(), args)
+    }
+
+    /// Calls this function, a predicate, with the given arguments, and
+    /// returns the `Bool` it gives: see [`Vm::call_predicate`].
+    pub fn test(&mut self, args: &[Value]) -> Result<bool, VmError> {
+        self.vm.call_predicate(self.function.clone(), args)
     }
 }
 

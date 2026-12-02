@@ -79,17 +79,7 @@ pub fn register_io(env: &mut FunctionRegistry<NativeSpec>) {
             parameters: Some(vec![]),
             return_type: Box::new(StaticType::String),
         },
-        move || {
-            NativeFunc::WithVm(Box::new(|args, vm| {
-                if !args.is_empty() {
-                    return Err(VmError::native(format!(
-                        "expected 0 arguments, got {}",
-                        args.len()
-                    )));
-                }
-                Ok(Value::string(vm.read_input()?))
-            }))
-        },
+        move || NativeFunc::WithVm(Box::new(|_args, vm| Ok(Value::string(vm.read_input()?)))),
     );
 
     env.declare_global_fn(print_native);

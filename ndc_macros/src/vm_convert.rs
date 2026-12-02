@@ -442,6 +442,19 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
             borrow: Borrow::None,
         },
 
+        // The signature says it's a sequence, so `ValueIter::of` panics on
+        // anything else. The iterator holds the value, not a borrow of it.
+        NdcType::ValueIter => VmInputArg {
+            extract: quote! {
+                let #temp = ndc_vm::ValueIter::of(#raw);
+            },
+            pass: quote! { #temp },
+            static_type: quote! {
+                ndc_core::StaticType::Iterable(Box::new(ndc_core::StaticType::Any))
+            },
+            borrow: Borrow::None,
+        },
+
         // The list's elements, borrowed for the call: `xs.get(i)` reads one
         // without copying the others.
         NdcType::SliceOfValue => refcell_collection_arg(

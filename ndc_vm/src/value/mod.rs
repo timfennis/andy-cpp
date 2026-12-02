@@ -1171,6 +1171,8 @@ impl Value {
 
     /// Compare a comparator return value to zero, returning the ordering.
     /// Comparators return a number: negative means less, zero means equal, positive means greater.
+    /// A comparator's type says it returns an `Int`, a `Float` or a `Number`, so anything else
+    /// panics; a NaN or a complex number is an error.
     pub fn cmp_to_zero(&self) -> Result<Ordering, String> {
         match self {
             Self::Int(n) => Ok(n.cmp(&0)),
@@ -1189,10 +1191,10 @@ impl Value {
                     Err("comparator must return a real number, got a complex number".to_string())
                 }
             },
-            _ => Err(format!(
-                "comparator must return a number, got {}",
+            _ => panic!(
+                "internal error: a comparator's type says it returns a number, but it returned {}",
                 self.static_type()
-            )),
+            ),
         }
     }
 }

@@ -7,15 +7,18 @@ use std::rc::Rc;
 /// What a map holds.
 type Entries = HashMap<Value, Value>;
 
-/// The entries and the default of a map.
-fn map_parts(value: &Value) -> Option<(&RefCell<Entries>, &Option<MapDefault>)> {
-    let Value::Object(object) = value else {
-        return None;
-    };
-    match object.as_ref() {
-        Object::Map { entries, default } => Some((entries, default)),
-        _ => None,
+/// The entries and the default of `value`, a map, as the signature of the
+/// native that takes it says it is.
+fn map_parts(value: &Value) -> (&RefCell<Entries>, &Option<MapDefault>) {
+    if let Value::Object(object) = value
+        && let Object::Map { entries, default } = object.as_ref()
+    {
+        return (entries, default);
     }
+    unreachable!(
+        "the signature promised a map, but it got {}",
+        value.static_type()
+    )
 }
 
 #[ndc_macros::export_module]
@@ -108,40 +111,40 @@ mod inner {
 
     /// Intersection-assign: retains only elements present in both maps or sets.
     #[function(name = "&=", signature = "<K, V, W>(%{K: V}, %{K: W}) -> %{K: V}")]
-    pub fn intersect_assign(lhs: Value, rhs: Value) -> anyhow::Result<Value> {
-        change_with(&lhs, &rhs, "&=", |entries, other| {
+    pub fn intersect_assign(lhs: Value, rhs: Value) -> Value {
+        change_with(&lhs, &rhs, |entries, other| {
             entries.retain(|key, _| other.contains_key(key));
-        })?;
-        Ok(lhs)
+        });
+        lhs
     }
 
     /// Union-assign: adds all elements from the right map or set into the left.
     #[function(name = "|=", signature = "<K, V>(%{K: V}, %{K: V}) -> %{K: V}")]
-    pub fn union_assign(lhs: Value, rhs: Value) -> anyhow::Result<Value> {
-        change_with(&lhs, &rhs, "|=", |entries, other| {
+    pub fn union_assign(lhs: Value, rhs: Value) -> Value {
+        change_with(&lhs, &rhs, |entries, other| {
             for (key, value) in other {
                 entries.insert(key.clone(), value.clone());
             }
-        })?;
-        Ok(lhs)
+        });
+        lhs
     }
 
     /// Difference-assign: removes all elements from the left map or set that are present in the right.
     #[function(name = "-=", signature = "<K, V, W>(%{K: V}, %{K: W}) -> %{K: V}")]
-    pub fn difference_assign(lhs: Value, rhs: Value) -> anyhow::Result<Value> {
-        change_with(&lhs, &rhs, "-=", |entries, other| {
+    pub fn difference_assign(lhs: Value, rhs: Value) -> Value {
+        change_with(&lhs, &rhs, |entries, other| {
             entries.retain(|key, _| !other.contains_key(key));
-        })?;
-        Ok(lhs)
+        });
+        lhs
     }
 
     /// Symmetric-difference-assign: retains only elements present in exactly one of the two maps or sets.
     #[function(name = "~=", signature = "<K, V>(%{K: V}, %{K: V}) -> %{K: V}")]
-    pub fn symmetric_difference_assign(lhs: Value, rhs: Value) -> anyhow::Result<Value> {
-        change_with(&lhs, &rhs, "~=", |entries, other| {
+    pub fn symmetric_difference_assign(lhs: Value, rhs: Value) -> Value {
+        change_with(&lhs, &rhs, |entries, other| {
             *entries = symmetric_difference(entries, other);
-        })?;
-        Ok(lhs)
+        });
+        lhs
     }
 
     /// Changes the entries of the map `target` by `change` with those of the
@@ -150,12 +153,9 @@ mod inner {
     fn change_with(
         target: &Value,
         other: &Value,
-        operator: &str,
         change: impl FnOnce(&mut HashMap<Value, Value>, &HashMap<Value, Value>),
-    ) -> anyhow::Result<()> {
-        let (Some((entries, _)), Some((other, _))) = (map_parts(target), map_parts(other)) else {
-            anyhow::bail!("{operator} requires two maps");
-        };
+    ) {
+        let ((entries, _), (other, _)) = (map_parts(target), map_parts(other));
         let copy;
         let borrowed;
         let other: &HashMap<Value, Value> = if std::ptr::eq(entries, other) {
@@ -166,42 +166,38 @@ mod inner {
             &borrowed
         };
         change(&mut entries.borrow_mut(), other);
-        Ok(())
     }
 
     /// Returns the union (elements that are in either `left` or `right`) of two maps or sets.
     ///
     /// This is the same as evaluating the expression `left | right`.
     #[function(alias = "|", signature = "<K, V>(%{K: V}, %{K: V}) -> %{K: V}")]
-    pub fn union(left: Value, right: &HashMap<Value, Value>) -> anyhow::Result<Value> {
-        combine(&left, right, "|", union)
+    pub fn union(left: Value, right: &HashMap<Value, Value>) -> Value {
+        combine(&left, right, union)
     }
 
     /// Returns the intersection (elements that are in both `left` and `right`) of two maps or sets.
     ///
     /// This is the same as evaluating the expression `left & right`.
     #[function(alias = "&", signature = "<K, V, W>(%{K: V}, %{K: W}) -> %{K: V}")]
-    pub fn intersection(left: Value, right: &HashMap<Value, Value>) -> anyhow::Result<Value> {
-        combine(&left, right, "&", intersection)
+    pub fn intersection(left: Value, right: &HashMap<Value, Value>) -> Value {
+        combine(&left, right, intersection)
     }
 
     /// Returns the difference (elements of `left` that aren't in `right`) of two maps or sets.
     ///
     /// This is the same as evaluating the expression `left - right`.
     #[function(alias = "-", signature = "<K, V, W>(%{K: V}, %{K: W}) -> %{K: V}")]
-    pub fn difference(left: Value, right: &HashMap<Value, Value>) -> anyhow::Result<Value> {
-        combine(&left, right, "-", difference)
+    pub fn difference(left: Value, right: &HashMap<Value, Value>) -> Value {
+        combine(&left, right, difference)
     }
 
     /// Returns the symmetric difference (elements that are either in `left` or `right` but not both) of two maps or sets.
     ///
     /// This is the same as evaluating the expression `left ~ right`.
     #[function(alias = "~", signature = "<K, V>(%{K: V}, %{K: V}) -> %{K: V}")]
-    pub fn symmetric_difference(
-        left: Value,
-        right: &HashMap<Value, Value>,
-    ) -> anyhow::Result<Value> {
-        combine(&left, right, "~", symmetric_difference)
+    pub fn symmetric_difference(left: Value, right: &HashMap<Value, Value>) -> Value {
+        combine(&left, right, symmetric_difference)
     }
 
     /// A new map of what `combine` makes of the entries of `left` and `right`,
@@ -209,31 +205,21 @@ mod inner {
     fn combine(
         left: &Value,
         right: &HashMap<Value, Value>,
-        operator: &str,
         combine: fn(&Entries, &Entries) -> Entries,
-    ) -> anyhow::Result<Value> {
-        let Some((entries, default)) = map_parts(left) else {
-            anyhow::bail!("{operator} requires a map on the left side");
-        };
+    ) -> Value {
+        let (entries, default) = map_parts(left);
         let entries = combine(&entries.borrow(), right);
-        Ok(Value::Object(Rc::new(Object::map(
-            entries,
-            default.clone(),
-        ))))
+        Value::Object(Rc::new(Object::map(entries, default.clone())))
     }
 
     /// Converts the given sequence to set.
     #[function(signature = "<T>(Iterable<T>) -> %{T}")]
-    pub fn set(seq: Value) -> anyhow::Result<Value> {
+    pub fn set(seq: ndc_vm::ValueIter) -> Value {
         use ndc_vm::hash_map::HashMap;
 
-        let entries: HashMap<Value, Value> = seq
-            .iter()
-            .ok_or_else(|| anyhow::anyhow!("set requires a sequence"))?
-            .map(|v| (v, Value::unit()))
-            .collect();
+        let entries: HashMap<Value, Value> = seq.map(|v| (v, Value::unit())).collect();
 
-        Ok(Value::Object(Rc::new(Object::map(entries, None))))
+        Value::Object(Rc::new(Object::map(entries, None)))
     }
 }
 
