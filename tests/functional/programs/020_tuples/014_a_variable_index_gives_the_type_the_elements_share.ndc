@@ -1,0 +1,12 @@
+// A tuple indexed by a variable gives the type all its elements have: `t[i]`
+// is an Int for a tuple of Ints, and a String for a tuple of Strings. A
+// tuple whose elements aren't known yet, as `(x, y)` in `pick`, gives what
+// they are at each call.
+// expect-output: 3 ab 20 b 9
+let t = (1, 2);
+let i = 1;
+let words = ("a", "b");
+fn pick(x, y, j) => (x, y)[j];
+let total = 0;
+for k in 0..3 { total += (2, 3, 4)[k]; }
+print(t[i] + 1, words[0] ++ words[i], pick(1, 2, 1) * 10, pick("a", "b", i), total);

@@ -1,0 +1,12 @@
+== <script> (registers: 3, globals: 2, natives: [any]) ==
+0000  LoadK r1, k0                         1
+0001  LoadK r2, k1                         2
+0002  MakeTuple r1, r1, 2
+0003  SetGlobal g0, r1
+0004  LoadK r1, k2                         1
+0005  SetGlobal g1, r1
+0006  GetGlobal r1, g0
+0007  GetGlobal r2, g1
+0008  CallNative r1, [any], r1, 2
+0009  AddIntI r0, r1, #1
+0010  Halt r0

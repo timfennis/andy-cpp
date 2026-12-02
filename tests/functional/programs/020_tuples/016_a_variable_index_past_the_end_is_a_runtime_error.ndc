@@ -1,0 +1,5 @@
+// The index isn't known until the program runs, so that's when it's checked.
+// expect-error: index 5 is out of bounds for a tuple of 2 elements
+let t = (1, 2);
+let i = 5;
+print(t[i] + 1);

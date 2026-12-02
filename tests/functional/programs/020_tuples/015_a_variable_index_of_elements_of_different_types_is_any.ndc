@@ -1,0 +1,6 @@
+// An Int and a Float are different types, so `t[i]` could be either and is
+// an `Any`, which takes a cast before it's added to.
+// expect-error: matches the arguments 'Any, Int'
+let t = (1, 2.5);
+let i = 1;
+print(t[i] + 1);

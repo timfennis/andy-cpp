@@ -21,13 +21,17 @@ let my_tuple = (1,2,3);
 my_tuple[0] = 99; // ERROR
 ```
 
-The elements of a tuple can have different types. An index written as a number, like `t[1]` or `t[-1]`, gives that element with its own type. An index in a variable, like `t[i]`, could pick any of them, so it gives an `Any` that you have to [cast](../../features/casts.md): `cast::<Int>(t[i])`.
+The elements of a tuple can have different types. An index written as a number, like `t[1]` or `t[-1]`, gives that element with its own type. An index in a variable, like `t[i]`, could pick any of them: when all the elements have the same type, it gives that type, and otherwise it gives an `Any` that you have to [cast](../../features/casts.md): `cast::<Int>(t[i])`.
 
 ```ndc
 let point = ("origin", 0, 0);
 let name: String = point[0];
 let y: Int = point[-1];
 print(name, y);  // origin 0
+
+let sizes = (3, 5, 8);
+let i = 1;
+print(sizes[i] * 2);  // 10
 ```
 
 Create a 1-element tuple by adding a trailing comma:
