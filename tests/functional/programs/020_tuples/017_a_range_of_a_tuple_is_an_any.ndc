@@ -1,0 +1,7 @@
+// A range picks a part of a tuple whose length depends on the range, so it's
+// an `Any`, which a cast says the type of.
+// expect-output: (1,) (2,3) 3
+let t = (1, 2, 3);
+let i = 1;
+let rest = t[i..];
+print(t[0..1], rest, cast::<(Int, Int)>(rest)[1]);

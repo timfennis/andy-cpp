@@ -1124,6 +1124,30 @@ fn a_waiting_call_does_not_commit_to_an_overload_taking_any_instead() {
 }
 
 #[test]
+fn a_tuple_at_an_index_not_written_in_the_code_is_the_type_its_elements_share() {
+    let globals = natives(&[
+        ("[]", "<T>([T], Int) -> T"),
+        (ndc_core::ANY_INDEX, "(Any, Any) -> Any"),
+    ]);
+    let last = |source: &str| analyse_last_type_with_globals(source, globals.clone());
+    assert_eq!(last("let t = (1, 2); let i = 1; t[i]"), StaticType::Int);
+    assert_eq!(last("let i = 1; (1, 2)[i]"), StaticType::Int);
+    // An Int and a Float, once the literals are settled, share no type.
+    assert_eq!(last("let i = 1; (1, 2.5)[i]"), StaticType::Any);
+    assert_eq!(last("let t = (1, \"a\"); let i = 1; t[i]"), StaticType::Any);
+    // `(x, y)` waits for each call to say what `x` and `y` are.
+    assert_eq!(
+        last("fn pick(x, y, i) => (x, y)[i]; pick(\"a\", \"b\", 0)"),
+        StaticType::String
+    );
+    // An index that could be a range could give a part of the tuple.
+    assert_eq!(
+        last("let t = (1, 2); let i: Any = 0; t[i]"),
+        StaticType::Any
+    );
+}
+
+#[test]
 fn an_operator_waits_while_an_operand_could_still_be_a_tuple() {
     // `x + "!"` could also apply to each string of a tuple.
     let globals = natives(&[("+", "(String, String) -> String")]);

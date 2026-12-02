@@ -1,0 +1,5 @@
+// A tuple indexed by a variable is a call of the `[any]` native, which checks
+// the index as the program runs. The elements are all Ints, so the element it
+// gives is an Int, and `+ 1` is `AddIntI`.
+// compile: stdlib
+let t = (1, 2); let i = 1; t[i] + 1

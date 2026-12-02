@@ -1376,7 +1376,7 @@ impl Analyser {
         let Some(any_index) = self.any_index else {
             return false;
         };
-        if call.name != "[]" || arguments.len() != 2 {
+        if !Self::is_index_read(call) {
             return false;
         }
         self.record_pick(call.site, Binding::Resolved(any_index), arguments);
@@ -1390,11 +1390,45 @@ impl Analyser {
         let Some(tuple_index) = self.tuple_index else {
             return false;
         };
-        if call.name != "[]" || arguments.len() != 2 {
+        if !Self::is_index_read(call) {
             return false;
         }
         self.record_pick(call.site, Binding::Resolved(tuple_index), arguments);
         true
+    }
+
+    /// Whether `call` reads an element of what it indexes, as `xs[i]` does.
+    fn is_index_read(call: &CallConstraint) -> bool {
+        call.name == "[]" && call.arguments.len() == 2
+    }
+
+    /// What indexing a tuple or an `Any` with a value of type `index` gives
+    /// where the index isn't a number written in the code, or `None` while
+    /// that can't be said yet. At an Int, a tuple whose elements are all one
+    /// type gives that type, and any other tuple an `Any`: `t[i]` is an Int
+    /// for `t = (1, 2)`, and an `Any` for `t = (1, "a")` or `t = (1, 2.5)`.
+    /// It waits for an index whose type isn't known, and for elements that
+    /// aren't all known, literals too, as `(x, y)[i]` waits for `x` and `y`,
+    /// and `(1, 2.5)[i]` for its literals to be an Int and a Float. A range
+    /// gives a tuple of a length not known here, and an index or a container
+    /// of type `Any` could be anything, so those give `Any`.
+    fn element_at_runtime_index(
+        &self,
+        container: &StaticType,
+        index: &StaticType,
+    ) -> Option<StaticType> {
+        let StaticType::Tuple(elements) = self.vars.resolve(container) else {
+            return Some(StaticType::Any);
+        };
+        match self.vars.resolve(index) {
+            StaticType::Var(_) => None,
+            StaticType::Int if elements.iter().any(StaticType::has_vars) => None,
+            StaticType::Int => Some(match elements.split_first() {
+                Some((first, rest)) if rest.iter().all(|element| element == first) => first.clone(),
+                _ => StaticType::Any,
+            }),
+            _ => Some(StaticType::Any),
+        }
     }
 
     /// Picks the overload `call` means, records it, and returns the call's
@@ -1454,12 +1488,13 @@ impl Analyser {
 
         // Any other index of a tuple, and any of an `Any`, is the program's
         // to check as it runs.
-        if matches!(
-            arguments.first(),
-            Some(StaticType::Tuple(_) | StaticType::Any)
-        ) && self.index_any(call, &arguments)
+        if let [container @ (StaticType::Tuple(_) | StaticType::Any), index] = &arguments[..]
+            && self.any_index.is_some()
+            && Self::is_index_read(call)
         {
-            return Some(StaticType::Any);
+            let element = self.element_at_runtime_index(container, index)?;
+            self.index_any(call, &arguments);
+            return Some(element);
         }
 
         let reachable = self.overloads().reachable_symbols(&call.candidates);
