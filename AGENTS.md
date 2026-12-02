@@ -122,7 +122,7 @@ The AST is syntax only. The analyser runs name resolution (`ndc_resolver`) on ea
 | `ndc_parser` | AST (`Expression`, `ExpressionLocation`), parser |
 | `ndc_core` | `StaticType`, `FunctionRegistry`, `NodeId` |
 | `ndc_resolver` | Name resolution: `NameResolver`, `SymbolId`, per-use candidate symbols and closure captures |
-| `ndc_analysis` | What the analyser works out for the compiler and LSP: `Analysis` (tables keyed by `NodeId`), `ResolvedVar`, `Binding`, `Candidate`, `CaptureSource` |
+| `ndc_analysis` | What the analyser works out for the compiler and LSP: `Analysis` (tables keyed by `NodeId`), `ResolvedVar`, `Binding`, `CaptureSource` |
 | `ndc_layout` | Storage layout: each resolver symbol's global or local slot, each function's captures and frame size; `Layout::lay_out` fills the location tables of `Analysis` from the analyser's `Picks` |
 | `ndc_analyser` | Semantic analyser (types, overload bindings by symbol), runs the resolver first and the layout pass last |
 | `ndc_interpreter` | `Interpreter` facade (analyse + compile + run via VM) |
@@ -141,7 +141,7 @@ The AST is syntax only. The analyser runs name resolution (`ndc_resolver`) on ea
 
 **Value type** — `ndc_vm/src/value/mod.rs` defines the one runtime `Value`. It is constrained to 16 bytes: `Int(i64)`, `Float(f64)`, `Number(Rc<AdvancedNumber>)` (BigInt/Rational/Complex), `Bool`, `None`, `Object(Rc<Object>)`, and `Cell` for captured locals.
 
-**Function overloading** — Functions are matched by name and by the number and types of their arguments. The semantic analyser picks one overload for every call before the program runs: `Binding::Resolved`, or `Binding::PerPosition` for an operator on tuples whose positions take different overloads. There is no dispatch at runtime. Binary operators like `+` are parsed as `Expression::OperatorCall`.
+**Function overloading** — Functions are matched by name and by the number and types of their arguments. The semantic analyser picks one overload for every call before the program runs: `Binding::Resolved`, or `Binding::PerPosition` for an operator on tuples, with an overload for each position, which the compiler applies to the elements there: `(1, 2.5) + (3, 4.0)` is an `AddInt` and an `AddFloat` of elements `TupleIndex` reads, and a `MakeTuple`. There is no dispatch at runtime. Binary operators like `+` are parsed as `Expression::OperatorCall`.
 
 **Semantic analyser** — `ndc_analyser/src/analyser/` infers `StaticType` and resolves function bindings: `mod.rs` holds the expression match, with calls, assignments and declarations in their own modules. `StaticType::Unknown` is what nothing settles the type of; only a type parameter or `Any` takes it.
 

@@ -1,0 +1,6 @@
+// An operator on tuples applies the overload the analyser picked for each
+// position to the elements there, read with `TupleIndex`, and `MakeTuple`
+// makes a tuple of the results: `AddInt` adds the Ints at index 0 and
+// `AddFloat` the Floats at index 1, with no function values and no call.
+// compile: stdlib
+(1, 2.5) + (3, 4.0)

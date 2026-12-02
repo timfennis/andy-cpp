@@ -1,0 +1,31 @@
+// An operator on tuples works out each operand once and applies each
+// position's overload to the elements there: a Number, an Int and a Float
+// side by side, a number on either side, and every kind of target of an
+// augmented assignment, in a function, where variables are registers, and at
+// the top level.
+// expect-output: (30,3.0,1.0) (1.5,0.5) (2,4.0) (4,6.5) (6,5.0) [(11,22)] (1,5)
+fn f(t: (Int, Float)) {
+    t += (1, 2.5);
+    t
+}
+struct P { at: (Int, Int) }
+let xs = [(1, 2)];
+xs[0] += (10, 20);
+let p = P((1, 2));
+p.at *= 2;
+p.at -= (1, -1);
+let calls = 0;
+fn pair() {
+    calls += 1;
+    (1, 2.0)
+}
+print(
+    (10n, 1.5, 2) * (3, 2, 0.5),
+    2.5 - (1, 2.0),
+    pair() * 2,
+    f((3, 4.0)),
+    (5, 3) + pair(),
+    xs,
+    p.at,
+);
+assert_eq(calls, 2);

@@ -241,22 +241,43 @@ impl Analysis {
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub enum Binding<V = Callee> {
     None,
-    Resolved(Candidate<V>),
-    /// An operator applied to each element of tuple arguments whose positions
-    /// take different overloads: the one at index `i` applies to the elements
-    /// at index `i`, as `(1, 2.5) + (3, 4)` adds two Ints, then two Floats.
-    PerPosition(Vec<V>),
+    /// The one function the name means: `+` in `1 + 2` is the `+` of two
+    /// Ints.
+    Resolved(V),
+    /// An operator applied to each position of tuple arguments:
+    /// `(1, 2.5) + (3, 4.0)` is `(1 + 3, 2.5 + 4.0)`, which adds two Ints,
+    /// then two Floats, and `(1, 2) * 3` is `(1 * 3, 2 * 3)`.
+    PerPosition {
+        /// The overload at each position, one per element of the tuples:
+        /// the one at index `i` applies to the arguments at index `i`.
+        overloads: Vec<V>,
+        /// Whether each argument is a tuple, which gives its element at each
+        /// position, rather than a value every position gets whole, as `3`
+        /// in `(1, 2) * 3`.
+        tuples: Vec<bool>,
+    },
 }
 
 impl<V> Binding<V> {
-    /// The same binding with each candidate's target mapped by `f`.
-    pub fn map<W>(self, f: impl FnMut(V) -> W) -> Binding<W> {
+    /// The same binding with each overload mapped by `f`.
+    pub fn map<W>(self, mut f: impl FnMut(V) -> W) -> Binding<W> {
         match self {
             Self::None => Binding::None,
-            Self::Resolved(candidate) => Binding::Resolved(candidate.map(f)),
-            Self::PerPosition(overloads) => {
-                Binding::PerPosition(overloads.into_iter().map(f).collect())
-            }
+            Self::Resolved(overload) => Binding::Resolved(f(overload)),
+            Self::PerPosition { overloads, tuples } => Binding::PerPosition {
+                overloads: overloads.into_iter().map(f).collect(),
+                tuples,
+            },
+        }
+    }
+
+    /// Every overload the binding picks: none, the one it resolves to, or
+    /// the one at each position, with repeats.
+    pub fn overloads(&self) -> &[V] {
+        match self {
+            Self::None => &[],
+            Self::Resolved(overload) => std::slice::from_ref(overload),
+            Self::PerPosition { overloads, .. } => overloads,
         }
     }
 }
@@ -306,33 +327,6 @@ pub enum ResolvedVar {
     Global {
         slot: usize,
     },
-}
-
-/// A function overload candidate the analyser picked. The two variants encode
-/// what kind of call this candidate is — a direct scalar call, or an element-wise
-/// tuple broadcast over the scalar overload that `var()` returns.
-#[derive(Debug, Eq, PartialEq, Clone, Copy)]
-pub enum Candidate<V = Callee> {
-    Scalar(V),
-    /// Element-wise tuple broadcast. The inner value points to the scalar
-    /// overload that fires for each element pair.
-    Vec(V),
-}
-
-impl<V> Candidate<V> {
-    pub fn var(self) -> V {
-        match self {
-            Self::Scalar(v) | Self::Vec(v) => v,
-        }
-    }
-
-    /// The same kind of candidate with its target mapped by `f`.
-    pub fn map<W>(self, f: impl FnOnce(V) -> W) -> Candidate<W> {
-        match self {
-            Self::Scalar(v) => Candidate::Scalar(f(v)),
-            Self::Vec(v) => Candidate::Vec(f(v)),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -2,7 +2,6 @@
 //! analysis from the resolver's symbols and the symbols the analyser picked
 //! ([`ndc_analyser::AnalysisResult::picks`]).
 
-use ndc_analysis::Binding;
 use ndc_core::NodeId;
 use ndc_core::collections::HashMap;
 use ndc_layout::Picks;
@@ -61,14 +60,8 @@ impl Resolved {
         });
         for table in own.into_iter().chain(instances) {
             for (&node, binding) in table {
-                match binding {
-                    Binding::None => {}
-                    Binding::Resolved(candidate) => add(node, candidate.var()),
-                    Binding::PerPosition(overloads) => {
-                        for &symbol in overloads {
-                            add(node, symbol);
-                        }
-                    }
+                for &symbol in binding.overloads() {
+                    add(node, symbol);
                 }
             }
         }

@@ -1,0 +1,6 @@
+// A number with a tuple is worked out once and each position reads it: in
+// `2.5 - t`, the Float in r2 is the left operand of `SubFloat` at index 1,
+// and `CallNative` of the `-` of a Float and an Int gets a copy of it at
+// index 0, in its own argument register. `t * 2` reads `t` in r0 in place.
+// compile: stdlib
+fn f(t: (Int, Float)) { (2.5 - t, t * 2) }

@@ -1,7 +1,6 @@
 //! The natives the VM has instructions for: it runs a [`NativeOp`] as an
 //! instruction where a call resolves to a native that does it, and the
-//! native runs the same code when it's called as a value, as tuple
-//! vectorisation does.
+//! native runs the same code when it's called as a value.
 
 use crate::error::{Help, VmError};
 use crate::value::{Object, Value};

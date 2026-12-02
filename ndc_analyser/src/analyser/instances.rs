@@ -11,7 +11,7 @@ use super::generics::named_in_order;
 use super::solver::{CallSite, Constraint, Origin, Waiting};
 use crate::error::AnalysisError;
 use itertools::izip;
-use ndc_analysis::{Binding, Candidate};
+use ndc_analysis::Binding;
 use ndc_core::collections::{HashMap, HashSet};
 use ndc_core::{NodeId, StaticType};
 use ndc_layout::InstancePicks;
@@ -235,7 +235,7 @@ impl Analyser {
         }
         // An instance's body picks what the function's own body does,
         // except where its types say otherwise.
-        let function = Binding::Resolved(Candidate::Scalar(generic_use.function));
+        let function = Binding::Resolved(generic_use.function);
         let picked = generic_use
             .instance
             .and_then(|of| self.pick_tables(Some(of)).at(generic_use.site).cloned())
@@ -244,10 +244,8 @@ impl Analyser {
         if picked != Some(function) {
             return;
         }
-        self.pick_tables(generic_use.instance).insert(
-            generic_use.site,
-            Binding::Resolved(Candidate::Scalar(instance)),
-        );
+        self.pick_tables(generic_use.instance)
+            .insert(generic_use.site, Binding::Resolved(instance));
     }
 
     /// Reports that the generic function value `generic_use` doesn't say
@@ -430,10 +428,8 @@ impl Analyser {
             }
         }
         for &call in scheme.recursive_calls.iter() {
-            self.pick_tables(Some(instance)).insert(
-                CallSite::Call(call),
-                Binding::Resolved(Candidate::Scalar(instance)),
-            );
+            self.pick_tables(Some(instance))
+                .insert(CallSite::Call(call), Binding::Resolved(instance));
         }
         for generic_use in scheme.uses.iter() {
             let key = generic_use

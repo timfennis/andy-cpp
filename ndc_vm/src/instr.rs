@@ -189,11 +189,6 @@ pub enum Instr {
     /// directly was measured in November 2026: 5% on recursive `fib`,
     /// nothing on whole programs, so it was left out.
     Call { base: Reg, args: u16 },
-    /// Calls the function in `base`, an operator, with the `args` values
-    /// after it element by element, and puts the tuple of the results in
-    /// `base`: `(1, 2) + (3, 4)` is `(1 + 3, 2 + 4)`. The function in `base`
-    /// is one for every position, or a tuple of one for each.
-    CallVec { base: Reg, args: u16 },
     /// Calls the native in global slot `slot` with the `args` values from
     /// `base` on, for a call the analyser resolved to that native, and puts
     /// what it returns in `dst`. The argument registers are `None` after.
@@ -446,7 +441,6 @@ impl Instr {
             Self::JumpIfNotEqualI { .. } => "JumpIfNotEqualI",
             Self::JumpIfNotNotEqualI { .. } => "JumpIfNotNotEqualI",
             Self::Call { .. } => "Call",
-            Self::CallVec { .. } => "CallVec",
             Self::CallNative { .. } => "CallNative",
             Self::MakeTuple { .. } => "MakeTuple",
             Self::MakeList { .. } => "MakeList",
@@ -669,7 +663,7 @@ impl fmt::Display for Instr {
             | Self::JumpIfNotNotEqualI { left, imm, offset } => {
                 write!(f, "{left}, #{imm}, {}", ShortOffset(offset))
             }
-            Self::Call { base, args } | Self::CallVec { base, args } => {
+            Self::Call { base, args } => {
                 write!(f, "{base}, {args}")
             }
             Self::CallNative {
