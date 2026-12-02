@@ -542,12 +542,12 @@ impl Analyser {
         }
     }
 
-    /// The part of `typ` a `pure fn` can't take: a function, an iterator, a
-    /// heap or an `Any`, in `typ` or in the fields of a struct in it. A
-    /// `pure fn` gives a call the result of an earlier one whose arguments
-    /// `==` says are equal, and it says that of functions, iterators and
-    /// heaps only when they're the same one, while an `Any` may hold any of
-    /// them.
+    /// The part of `typ` a `pure fn` can't take: a function, a lazy
+    /// sequence, a heap or an `Any`, in `typ` or in the fields of a struct
+    /// in it. A `pure fn` gives a call the result of an earlier one whose
+    /// arguments `==` says are equal, and it says that of functions, lazy
+    /// sequences and heaps only when they're the same one, while an `Any`
+    /// may hold any of them.
     pub(super) fn not_data(&self, typ: &StaticType) -> Option<StaticType> {
         self.not_data_beyond(typ, &mut Vec::new())
     }
