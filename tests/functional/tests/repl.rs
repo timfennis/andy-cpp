@@ -147,6 +147,19 @@ fn struct_usable_as_type_on_later_line() {
     assert_eq!(out.trim(), "7");
 }
 
+// `mk(2.5)` compiles `mk<Float>` on its own line, after `mk<Int>` made
+// `p1`, so both lines' instances have to share the struct `P`.
+#[test]
+fn a_struct_in_a_generic_body_is_one_struct_across_lines() {
+    let out = repl_output(&[
+        "fn mk(x) { let y = x + x; struct P { a: Int }; (P(1), fn(p: P) => p.a) }",
+        "let p1, g1 = mk(1);",
+        "let p2, g2 = mk(2.5);",
+        "print(g2(p1), p1 == p2)",
+    ]);
+    assert_eq!(out.trim(), "1 true");
+}
+
 #[test]
 fn struct_redefinition_on_later_line_errors() {
     repl_error(
