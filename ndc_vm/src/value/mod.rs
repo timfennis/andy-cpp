@@ -1265,7 +1265,7 @@ impl Hash for Value {
                 state.write_u8(6);
                 o.hash(state);
             }
-            Self::Cell(_) => unreachable!("internal error: a cell is never hashed"),
+            Self::Cell(_) => unreachable!("a cell is never hashed"),
             Self::Int(_) | Self::Float(_) | Self::Number(_) => unreachable!("handled above"),
         }
     }

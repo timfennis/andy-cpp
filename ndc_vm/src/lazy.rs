@@ -303,7 +303,7 @@ impl LazyCursor {
     pub fn next_without_calls(&mut self) -> Option<Value> {
         match pull(&mut self.source, &mut self.stages, &mut NoCalls) {
             Ok(value) => value,
-            Err(_) => unreachable!("internal error: a step that calls no function doesn't fail"),
+            Err(_) => unreachable!("a step that calls no function doesn't fail"),
         }
     }
 }
@@ -332,9 +332,7 @@ struct NoCalls;
 
 impl Calls for NoCalls {
     fn call(&mut self, _function: &Function, _arguments: &[Value]) -> Result<Value, VmError> {
-        unreachable!(
-            "internal error: a lazy sequence whose steps call functions is read with the VM"
-        )
+        unreachable!("a lazy sequence whose steps call functions is read with the VM")
     }
 
     fn test(&mut self, _predicate: &Function, _value: &Value) -> Result<bool, VmError> {

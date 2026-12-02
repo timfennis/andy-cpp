@@ -292,7 +292,7 @@ impl<'a> Layout<'a> {
                 }
                 ScopeKind::Program => analysis.top_level_frame_size = size,
                 ScopeKind::Block | ScopeKind::Builtins => {
-                    unreachable!("internal error: a frame is the program or a function")
+                    unreachable!("a frame is the program or a function")
                 }
             }
         }
@@ -320,7 +320,7 @@ impl<'a> Layout<'a> {
                     return CaptureSource::Local(self.local_slot(symbol));
                 }
                 let ScopeKind::Function(outer) = self.resolver.scope(enclosing).kind() else {
-                    unreachable!("internal error: only a function can pass a capture through");
+                    unreachable!("only a function can pass a capture through");
                 };
                 let upvalue = self
                     .captured_locals(outer)
@@ -361,7 +361,7 @@ impl<'a> Layout<'a> {
                 self.first_slot(parent) + info.entered_after()
             }
             ScopeKind::Program | ScopeKind::Function(_) => 0,
-            ScopeKind::Builtins => unreachable!("internal error: natives are globals, not locals"),
+            ScopeKind::Builtins => unreachable!("natives are globals, not locals"),
         }
     }
 
