@@ -34,6 +34,8 @@ pub struct Picks {
     pub cast_checks: HashMap<NodeId, Option<StaticType>>,
     /// For [`Analysis::iterated_sets`].
     pub iterated_sets: HashSet<NodeId>,
+    /// For [`Analysis::default_functions`].
+    pub default_functions: HashSet<NodeId>,
     /// For [`Analysis::set_arguments`].
     pub set_arguments: HashMap<NodeId, Vec<usize>>,
     /// For [`Analysis::variables`].
@@ -62,6 +64,9 @@ pub struct InstancePicks {
     pub cast_checks: HashMap<NodeId, Option<StaticType>>,
     /// As [`Analysis::iterated_sets`], for the loops in the instance's body.
     pub iterated_sets: HashSet<NodeId>,
+    /// As [`Analysis::default_functions`], for the map defaults in the
+    /// instance's body.
+    pub default_functions: HashSet<NodeId>,
     /// As [`Analysis::set_arguments`], for the calls in the instance's body.
     pub set_arguments: HashMap<NodeId, Vec<usize>>,
 }
@@ -77,6 +82,7 @@ impl InstancePicks {
             function_types: HashMap::default(),
             cast_checks: HashMap::default(),
             iterated_sets: HashSet::default(),
+            default_functions: HashSet::default(),
             set_arguments: HashMap::default(),
         }
     }
@@ -191,6 +197,7 @@ impl<'a> Layout<'a> {
                 function_types: picks.function_types.clone(),
                 cast_checks: picks.cast_checks.clone(),
                 iterated_sets: picks.iterated_sets.clone(),
+                default_functions: picks.default_functions.clone(),
                 set_arguments: picks.set_arguments.clone(),
             };
             analysis
@@ -220,6 +227,9 @@ impl<'a> Layout<'a> {
         analysis
             .iterated_sets
             .extend(picks.iterated_sets.iter().copied());
+        analysis
+            .default_functions
+            .extend(picks.default_functions.iter().copied());
         analysis.set_arguments.extend(
             picks
                 .set_arguments

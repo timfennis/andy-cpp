@@ -1,0 +1,9 @@
+// A native that takes any arguments, as `print` does, can be a map's default
+// function: a missing key calls it without any.
+// expect-output: before
+// expect-output:
+// expect-output: after
+let m = %{:print};
+print("before");
+m["a"];
+print("after");

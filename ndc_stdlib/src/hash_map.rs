@@ -1,5 +1,5 @@
 use ndc_vm::hash_map::HashMap;
-use ndc_vm::value::{Object, Value};
+use ndc_vm::value::{MapDefault, Object, Value};
 use std::cell::RefCell;
 use std::hash::Hash;
 use std::rc::Rc;
@@ -8,7 +8,7 @@ use std::rc::Rc;
 type Entries = HashMap<Value, Value>;
 
 /// The entries and the default of a map.
-fn map_parts(value: &Value) -> Option<(&RefCell<Entries>, &Option<Value>)> {
+fn map_parts(value: &Value) -> Option<(&RefCell<Entries>, &Option<MapDefault>)> {
     let Value::Object(object) = value else {
         return None;
     };

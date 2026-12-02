@@ -1,0 +1,6 @@
+// A generic function's default has the type of what each call passes for it,
+// so a call that passes a function taking arguments is an error.
+// expect-error: a map's default function is called without arguments, but this one takes some
+fn with_default(d) => %{:d};
+let m = with_default(fn(x: Int) => x);
+print(m[0]);

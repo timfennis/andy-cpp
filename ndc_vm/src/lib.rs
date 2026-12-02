@@ -40,6 +40,15 @@ mod test {
         assert_eq!(size_of::<Value>(), 16)
     }
 
+    /// Every tuple, list, map and function value is an `Rc<Object>`, so a
+    /// bigger variant makes each of their allocations bigger: a function
+    /// held whole in a map's default made it 72 bytes, and a program making
+    /// many tuples ran 5% more instructions.
+    #[test]
+    fn an_object_is_56_bytes() {
+        assert_eq!(size_of::<Object>(), 56)
+    }
+
     /// Every native returns a `Result` of a value or an error, so a bigger
     /// error makes the VM's loop run more instructions.
     #[test]

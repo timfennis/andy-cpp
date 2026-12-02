@@ -1,0 +1,6 @@
+// A map whose default function's type says it returns the value type casts
+// to that map type, and the default is still called for each missing key.
+// expect-output: 1
+let m: Any = %{: fn() => 1};
+let ints = cast::<%{Int: Int}>(m);
+print(ints[4]);

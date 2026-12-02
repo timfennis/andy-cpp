@@ -1,3 +1,5 @@
+// A map's default function makes the values of missing keys, so a cast of
+// the map checks that the function's type says it returns the value type.
 // expect-error: cannot cast
-let m: Any = %{: fn() => 1};
+let m: Any = %{: fn() => "one"};
 print(cast::<%{Int: Int}>(m));

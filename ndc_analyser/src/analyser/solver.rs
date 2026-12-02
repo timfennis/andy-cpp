@@ -95,11 +95,13 @@ pub(super) enum Constraint {
         parts: Vec<StaticType>,
         span: Span,
     },
-    /// The values a map default makes: what it returns if it's a function
-    /// that's called for each missing key, and the default itself if not.
+    /// The values the map default at `node` makes: what it returns if it's
+    /// a function that's called for each missing key, and the default
+    /// itself if not.
     MapDefault {
         default: StaticType,
         value: StaticType,
+        node: NodeId,
         span: Span,
     },
     /// The one type the two branches of an `if` have, once neither is
@@ -186,10 +188,12 @@ impl Constraint {
             Self::MapDefault {
                 default,
                 value,
+                node,
                 span,
             } => Self::MapDefault {
                 default: replace(default),
                 value: replace(value),
+                node: *node,
                 span: *span,
             },
             Self::Join {
@@ -739,12 +743,13 @@ impl Analyser {
         });
     }
 
-    /// The values a map default of type `default` makes, which waits until
-    /// it's known whether the default is a function: in `fn(f) => %{:f}`, it
-    /// depends on what's passed for `f`.
+    /// The values the map default at `node`, of type `default`, makes,
+    /// which waits until it's known whether the default is a function: in
+    /// `fn mk(d) => %{:d}`, it depends on what's passed for `d`.
     pub(super) fn constrain_default_value(
         &mut self,
         default: StaticType,
+        node: NodeId,
         span: Span,
     ) -> StaticType {
         match self.vars.resolve(&default) {
@@ -757,12 +762,43 @@ impl Analyser {
                 self.wait(Constraint::MapDefault {
                     default,
                     value: value.clone(),
+                    node,
                     span,
                 });
                 value
             }
-            known => Self::default_value_type(known),
+            known => self.default_values(known, node, span),
         }
+    }
+
+    /// The values the map default at `node`, of the known type `default`,
+    /// makes. A function, as in `%{:fn() => []}`, is called without
+    /// arguments for each missing key, so the values are what it returns,
+    /// and the compiler is told to call it; one that takes arguments is
+    /// reported. Anything else is the value each missing key gets, an `Any`
+    /// too, even one that holds a function.
+    fn default_values(&mut self, default: StaticType, node: NodeId, span: Span) -> StaticType {
+        let StaticType::Function {
+            parameters,
+            return_type,
+        } = &default
+        else {
+            return default;
+        };
+        if parameters
+            .as_ref()
+            .is_some_and(|parameters| !parameters.is_empty())
+        {
+            self.emit(AnalysisError::map_default_takes_arguments(&default, span));
+            return StaticType::Error;
+        }
+        let made = return_type.as_ref().clone();
+        if self.copied_through.is_none() {
+            self.pick_tables(self.recording)
+                .default_functions
+                .insert(node);
+        }
+        made
     }
 
     /// Marks the result of `constraint`, if it's a join, as the type of an
@@ -1283,14 +1319,16 @@ impl Analyser {
             Constraint::MapDefault {
                 default,
                 value,
+                node,
                 span,
             } => {
                 let default = self.vars.resolve(default);
                 if matches!(default, StaticType::Var(_)) {
                     return false;
                 }
-                let value = value.clone();
-                self.check_write(&value, &Self::default_value_type(default), *span);
+                let (value, node, span) = (value.clone(), *node, *span);
+                let made = self.default_values(default, node, span);
+                self.check_write(&value, &made, span);
                 true
             }
             Constraint::Join {

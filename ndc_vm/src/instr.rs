@@ -41,6 +41,20 @@ impl fmt::Display for Reg {
     }
 }
 
+/// What a `MakeMap` does with the register after its pairs: `%{1: 2}` has
+/// no default, `%{:0}` the value `0`, and `%{:fn() => []}` a function that
+/// makes the value of each missing key.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DefaultKind {
+    /// The map has no default, and there's no register after its pairs.
+    None,
+    /// The register holds the value each missing key gets.
+    Value,
+    /// The register holds a function that takes no arguments, which the
+    /// map calls to make the value of each missing key.
+    Make,
+}
+
 /// One instruction of the VM. Each names the registers it reads
 /// and the one it writes: `AddInt { dst: r2, left: r0, right: r1 }` is
 /// `r2 = r0 + r1`. An instruction reads all its operands before it writes
@@ -196,13 +210,13 @@ pub enum Instr {
     /// `None` afterwards.
     MakeList { dst: Reg, base: Reg, len: u16 },
     /// `dst` = a new map of the `pairs` keys and values from `base` on, a
-    /// key then its value, and with a `default`, the value after them as the
-    /// map's default. They are `None` afterwards.
+    /// key then its value, and unless `default` is `DefaultKind::None`, the
+    /// map's default after them. They are `None` afterwards.
     MakeMap {
         dst: Reg,
         base: Reg,
         pairs: u16,
-        default: bool,
+        default: DefaultKind,
     },
     /// Appends `src` to the list in `list`, leaving `None` in `src`, which
     /// is another register.
@@ -673,7 +687,11 @@ impl fmt::Display for Instr {
                 pairs,
                 default,
             } => {
-                let default = if default { ", default" } else { "" };
+                let default = match default {
+                    DefaultKind::None => "",
+                    DefaultKind::Value => ", default",
+                    DefaultKind::Make => ", default fn",
+                };
                 write!(f, "{dst}, {base}, {pairs}{default}")
             }
             Self::ListPush { list, src } => write!(f, "{list}, {src}"),

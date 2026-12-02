@@ -62,6 +62,13 @@ pub struct Analysis {
     /// keyed by the sequence's expression: a set iterates as its keys, which
     /// the loop takes from it.
     pub iterated_sets: HashSet<NodeId>,
+    /// The map defaults that are functions, keyed by the default's
+    /// expression: a map made with one calls it for each missing key to make
+    /// that key's value, as `fn() => []` in `%{: fn() => []}` makes a new
+    /// list each time. Any other default is the value every missing key
+    /// gets, even an `Any` that holds a function, as `d` in
+    /// `let d: Any = fn() => 1; %{: d}`.
+    pub default_functions: HashSet<NodeId>,
     /// The positions of the arguments of each call that are sets passed
     /// where a native takes any kind of sequence, an `Iterable<T>`, keyed by
     /// the call's site as [`Self::bindings`] and the other pick tables are:
@@ -114,6 +121,9 @@ pub struct Instance {
     /// As [`Analysis::iterated_sets`], for the loops in the instance's body
     /// whose sequences its types make sets.
     pub iterated_sets: HashSet<NodeId>,
+    /// As [`Analysis::default_functions`], for the map defaults in the
+    /// instance's body whose types its types make functions.
+    pub default_functions: HashSet<NodeId>,
     /// As [`Analysis::set_arguments`], for the calls in the instance's body.
     pub set_arguments: HashMap<NodeId, Vec<usize>>,
 }
@@ -141,6 +151,7 @@ impl Analysis {
             structs,
             cast_checks,
             iterated_sets,
+            default_functions,
             set_arguments,
             frame_sizes,
             top_level_frame_size,
@@ -161,6 +172,7 @@ impl Analysis {
         self.structs.extend(structs);
         self.cast_checks.extend(cast_checks);
         self.iterated_sets.extend(iterated_sets);
+        self.default_functions.extend(default_functions);
         self.set_arguments.extend(set_arguments);
         self.frame_sizes.extend(frame_sizes);
         self.top_level_frame_size = top_level_frame_size;
