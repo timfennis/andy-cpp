@@ -1,0 +1,6 @@
+// An empty tuple has no element type to share, so its element at a variable
+// index is an `Any`, and any index is past its end.
+// expect-error: index 0 is out of bounds for a tuple of 0 elements
+let e = ();
+let i = 0;
+print(e[i]);

@@ -1,0 +1,6 @@
+// A negative index counts from the end, as it does when it's written in the
+// code, and gives the type the elements share.
+// expect-output: 3
+let t = (1, 2);
+let i = -1;
+print(t[i] + 1);
