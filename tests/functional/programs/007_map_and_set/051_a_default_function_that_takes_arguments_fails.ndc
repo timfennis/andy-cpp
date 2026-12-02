@@ -1,0 +1,7 @@
+// A map calls its default function without arguments, so one that takes an
+// argument fails when a key is missing, even when the map only knows it as
+// an `Any`, instead of running with nothing in its parameter.
+// expect-error: the map's default function takes arguments, but it's called without any
+let negate: Any = fn(x: Int) => -x;
+let m = %{: negate};
+print(m[0]);

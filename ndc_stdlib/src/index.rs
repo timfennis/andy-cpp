@@ -287,6 +287,11 @@ fn vm_get_at_index(container: &Value, index_value: &Value, vm: &mut Vm) -> Resul
             )));
         }
         Some(Value::Object(o)) if let Object::Function(f) = o.as_ref() => {
+            if !f.conforms_value_args(&[]) {
+                return Err(VmError::native(
+                    "the map's default function takes arguments, but it's called without any",
+                ));
+            }
             vm.call_callback(f.clone(), &[])?
         }
         Some(value) => value.clone(),
