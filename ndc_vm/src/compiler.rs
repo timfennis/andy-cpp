@@ -1329,9 +1329,9 @@ impl Compiler {
         match binding {
             Binding::None => Err(CompileError::unresolved_binding(span)),
             Binding::Resolved(callee) => self.callee_value(*callee, site, dest, span),
-            Binding::PerPosition { .. } => unreachable!(
-                "internal error: only a call of an operator applies it to each position of tuples"
-            ),
+            Binding::PerPosition { .. } => {
+                unreachable!("only a call of an operator applies it to each position of tuples")
+            }
         }
     }
 
