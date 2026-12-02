@@ -1,6 +1,6 @@
 //! Which declarations are visible at a source offset, for completion.
 //!
-//! What a name *refers to* comes from the analysis (`Analysis::definitions`).
+//! What a name *refers to* comes from the analysis (`Resolved::definitions_of`).
 //! Completion asks something the analysis doesn't answer: every name it could
 //! write at the cursor, including at a place no name is used yet. This module
 //! walks the AST once, recording each declaration with the region in which

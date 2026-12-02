@@ -504,7 +504,7 @@ impl AnalysisError {
 
     /// A use of a generic function whose types make `parameter` of the
     /// `pure fn` `function`, which is or is in it, take `typ`, which holds
-    /// `part`: a function, an iterator or an `Any`. `function` is `None` for
+    /// `part`: a function, a lazy sequence, a heap or an `Any`. `function` is `None` for
     /// a lambda.
     pub(crate) fn pure_fn_given_more_than_data(
         function: Option<&str>,
@@ -527,7 +527,8 @@ impl AnalysisError {
     }
 
     /// A parameter of a `pure fn` whose type `typ` holds `part`: a
-    /// function, an iterator or an `Any`. `function` is `None` for a lambda.
+    /// function, a lazy sequence, a heap or an `Any`. `function` is `None`
+    /// for a lambda.
     pub(crate) fn pure_fn_parameter_takes_more_than_data(
         function: Option<&str>,
         parameter: &str,
