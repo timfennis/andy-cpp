@@ -1,0 +1,4 @@
+// `5` is an Int, which is never `None`, so asking whether it's `Some` is a
+// mistake the analyser reports.
+// expect-error: No function called 'is_some' found that matches the arguments 'Int'
+print(is_some(5));
