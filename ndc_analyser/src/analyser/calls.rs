@@ -333,7 +333,7 @@ impl Analyser {
                 )
             }
             Intrinsic::TupleIndex => {
-                unreachable!("internal error: no identifier names the tuple index")
+                unreachable!("no identifier names the tuple index")
             }
         }
     }

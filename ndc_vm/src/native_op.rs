@@ -103,9 +103,9 @@ impl NativeOp {
                 list_element(left, right).ok_or_else(|| list_index_error(left, right))
             }
             Self::NegInt | Self::NegFloat | Self::Not => {
-                unreachable!("internal error: {self:?} takes one operand")
+                unreachable!("{self:?} takes one operand")
             }
-            Self::ListSet => unreachable!("internal error: {self:?} takes three operands"),
+            Self::ListSet => unreachable!("{self:?} takes three operands"),
         }
     }
 
@@ -140,7 +140,7 @@ impl NativeOp {
                     .ok_or_else(|| VmError::native("integer negation overflowed"))
             }
             Self::NegFloat | Self::Not => Ok(self.infallible_unary(value)),
-            _ => unreachable!("internal error: {self:?} takes two operands"),
+            _ => unreachable!("{self:?} takes two operands"),
         }
     }
 

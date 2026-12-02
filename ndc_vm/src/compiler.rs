@@ -589,7 +589,7 @@ impl Compiler {
                 let span = set.span();
                 let src = match self.compile_arg(*set, Dest::Any)? {
                     Operand::Local(reg) | Operand::Temp(reg) => reg,
-                    Operand::Placed => unreachable!("internal error: Dest::Any gives a register"),
+                    Operand::Placed => unreachable!("Dest::Any gives a register"),
                 };
                 // `Keys` reads the set before it writes `dst`.
                 self.next_temp = mark;
@@ -722,7 +722,7 @@ impl Compiler {
                     let src = match self.compile_expr(*value, Dest::Any)? {
                         Operand::Local(reg) | Operand::Temp(reg) => reg,
                         Operand::Placed => {
-                            unreachable!("internal error: Dest::Any gives a register")
+                            unreachable!("Dest::Any gives a register")
                         }
                     };
                     self.declare_pattern(l_value, src, span)?;
@@ -765,7 +765,7 @@ impl Compiler {
                 let mark = self.next_temp;
                 let src = match self.compile_expr(*value, Dest::Any)? {
                     Operand::Local(reg) | Operand::Temp(reg) => reg,
-                    Operand::Placed => unreachable!("internal error: Dest::Any gives a register"),
+                    Operand::Placed => unreachable!("Dest::Any gives a register"),
                 };
                 self.emit(Instr::Return { src }, span);
                 self.next_temp = mark;
@@ -985,7 +985,7 @@ impl Compiler {
                 );
                 Ok(temp)
             }
-            Operand::Placed => unreachable!("internal error: Dest::Any gives a register"),
+            Operand::Placed => unreachable!("Dest::Any gives a register"),
         }
     }
 
@@ -1132,7 +1132,7 @@ impl Compiler {
                     .expect("internal error: the guard found the op");
                 if op == NativeOp::Not {
                     let Ok([operand]) = <[_; 1]>::try_from(arguments) else {
-                        unreachable!("internal error: `!` takes one operand");
+                        unreachable!("`!` takes one operand");
                     };
                     return self.jump_when(operand, !when, target);
                 }
@@ -1159,7 +1159,7 @@ impl Compiler {
                 };
                 let cond = match self.compile_expr(condition, Dest::Any)? {
                     Operand::Local(reg) | Operand::Temp(reg) => reg,
-                    Operand::Placed => unreachable!("internal error: Dest::Any gives a register"),
+                    Operand::Placed => unreachable!("Dest::Any gives a register"),
                 };
                 let jump = if when {
                     Instr::JumpIfTrue { cond, offset: 0 }
@@ -1412,7 +1412,7 @@ impl Compiler {
                 .ok()
                 .expect("internal error: the tuple index takes a tuple and an index")
             else {
-                unreachable!("internal error: the tuple index's index is an expression");
+                unreachable!("the tuple index's index is an expression");
             };
             let index = index.integer_literal().expect(
                 "internal error: the analyser picks the tuple index for a number written in the code",
@@ -1422,7 +1422,7 @@ impl Compiler {
             let mark = self.next_temp;
             let src = match self.compile_arg(tuple, Dest::Any)? {
                 Operand::Local(reg) | Operand::Temp(reg) => reg,
-                Operand::Placed => unreachable!("internal error: Dest::Any gives a register"),
+                Operand::Placed => unreachable!("Dest::Any gives a register"),
             };
             // `TupleIndex` reads the tuple before it writes `dst`.
             self.next_temp = mark;
@@ -1516,7 +1516,7 @@ impl Compiler {
         let mark = self.next_temp;
         if op.arity() == 1 {
             let [src] = self.compile_operands(arguments)?[..] else {
-                unreachable!("internal error: a unary op takes one operand");
+                unreachable!("a unary op takes one operand");
             };
             self.next_temp = mark;
             let dst = self.place(dest, span)?;
@@ -1561,7 +1561,7 @@ impl Compiler {
         let operands = self.compile_operands_where(arguments, taken.is_none())?;
         let reg = |operand: &Operand| match *operand {
             Operand::Local(reg) | Operand::Temp(reg) => reg,
-            Operand::Placed => unreachable!("internal error: Dest::Any gives a register"),
+            Operand::Placed => unreachable!("Dest::Any gives a register"),
         };
         let value = match (taken, operands.get(2)) {
             (Some(reg), None) | (None, Some(&Operand::Temp(reg))) => reg,
@@ -1570,7 +1570,7 @@ impl Compiler {
                 self.emit(Instr::Copy { dst, src }, span);
                 dst
             }
-            _ => unreachable!("internal error: ListSet takes three operands"),
+            _ => unreachable!("ListSet takes three operands"),
         };
         self.emit(
             Instr::ListSet {
@@ -1601,12 +1601,12 @@ impl Compiler {
                 .expect("internal error: a binary op takes two operands");
             let left = match self.compile_arg(left, Dest::Read)? {
                 Operand::Local(reg) | Operand::Temp(reg) => reg,
-                Operand::Placed => unreachable!("internal error: Dest::Read gives a register"),
+                Operand::Placed => unreachable!("Dest::Read gives a register"),
             };
             return Ok((left, Right::Immediate(imm)));
         }
         let [left, right] = self.compile_operands(arguments)?[..] else {
-            unreachable!("internal error: a binary op takes two operands");
+            unreachable!("a binary op takes two operands");
         };
         Ok((left, Right::Reg(right)))
     }
@@ -1637,7 +1637,7 @@ impl Compiler {
             .into_iter()
             .map(|operand| match operand {
                 Operand::Local(reg) | Operand::Temp(reg) => reg,
-                Operand::Placed => unreachable!("internal error: Dest::Any gives a register"),
+                Operand::Placed => unreachable!("Dest::Any gives a register"),
             })
             .collect())
     }
@@ -1686,7 +1686,7 @@ impl Compiler {
                     Operand::Temp(temp)
                 }
                 operand @ (Operand::Local(_) | Operand::Temp(_)) => operand,
-                Operand::Placed => unreachable!("internal error: Dest::Any gives a register"),
+                Operand::Placed => unreachable!("Dest::Any gives a register"),
             };
             operands.push(reg);
         }
@@ -1818,7 +1818,7 @@ impl Compiler {
                 slot: global(slot),
                 src,
             },
-            ResolvedVar::Local { .. } => unreachable!("internal error: a local is stored above"),
+            ResolvedVar::Local { .. } => unreachable!("a local is stored above"),
         };
         self.emit(instr, span);
         self.next_temp = mark;
@@ -1866,7 +1866,7 @@ impl Compiler {
                 let mark = self.next_temp;
                 let src = match self.compile_expr(value, Dest::Any)? {
                     Operand::Local(reg) | Operand::Temp(reg) => reg,
-                    Operand::Placed => unreachable!("internal error: Dest::Any gives a register"),
+                    Operand::Placed => unreachable!("Dest::Any gives a register"),
                 };
                 self.assign_sequence(targets, src, span)?;
                 self.next_temp = mark;
@@ -1911,9 +1911,9 @@ impl Compiler {
                 AssignmentTarget::Sequence(targets) => {
                     self.assign_sequence(targets, element, span)?;
                 }
-                AssignmentTarget::Member { .. } => unreachable!(
-                    "internal error: the parser rejects members inside destructuring patterns"
-                ),
+                AssignmentTarget::Member { .. } => {
+                    unreachable!("the parser rejects members inside destructuring patterns")
+                }
             }
         }
         self.next_temp = mark;
@@ -2024,9 +2024,9 @@ impl Compiler {
                     setter: self.setter(target.id),
                 }
             }
-            AssignmentTarget::Sequence(_) => unreachable!(
-                "internal error: name resolution rejects a sequence as an augmented assignment target"
-            ),
+            AssignmentTarget::Sequence(_) => {
+                unreachable!("name resolution rejects a sequence as an augmented assignment target")
+            }
         })
     }
 
@@ -2220,7 +2220,7 @@ impl Compiler {
                                 (self.alloc_temp(sequence_span)?, reg)
                             }
                             Operand::Placed => {
-                                unreachable!("internal error: Dest::Any gives a register")
+                                unreachable!("Dest::Any gives a register")
                             }
                         };
                         self.alloc_temp(sequence_span)?;
@@ -2468,7 +2468,7 @@ impl Compiler {
                 end: *end,
             },
             ([start], _) => Instr::MakeRangeFrom { dst, start: *start },
-            _ => unreachable!("internal error: a range has one or two bounds"),
+            _ => unreachable!("a range has one or two bounds"),
         };
         self.emit(instr, span);
         Ok(Self::placed(dest, dst))
@@ -2638,7 +2638,7 @@ impl Compiler {
                 );
             }
             ResolvedVar::Upvalue { .. } => {
-                unreachable!("internal error: the analyser never declares an upvalue")
+                unreachable!("the analyser never declares an upvalue")
             }
         }
         self.next_temp = mark;
@@ -2701,7 +2701,7 @@ impl Compiler {
                 self.next_temp = mark;
             }
             ResolvedVar::Upvalue { .. } => {
-                unreachable!("internal error: the analyser never declares an upvalue")
+                unreachable!("the analyser never declares an upvalue")
             }
         }
         Ok(())
@@ -2817,7 +2817,7 @@ impl Compiler {
         let mut compiler = self.nested(locals, instance.or(self.instance));
         let src = match compiler.compile_expr(body, Dest::Any)? {
             Operand::Local(reg) | Operand::Temp(reg) => reg,
-            Operand::Placed => unreachable!("internal error: Dest::Any gives a register"),
+            Operand::Placed => unreachable!("Dest::Any gives a register"),
         };
         compiler.emit(Instr::Return { src }, Span::synthetic());
         let used_instance = compiler.used_instance.get();

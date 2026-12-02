@@ -306,9 +306,9 @@ impl Instr {
                 index: right,
             },
             NativeOp::NegInt | NativeOp::NegFloat | NativeOp::Not => {
-                unreachable!("internal error: {op:?} takes one operand")
+                unreachable!("{op:?} takes one operand")
             }
-            NativeOp::ListSet => unreachable!("internal error: {op:?} takes three operands"),
+            NativeOp::ListSet => unreachable!("{op:?} takes three operands"),
         }
     }
 
@@ -319,7 +319,7 @@ impl Instr {
             NativeOp::NegInt => Self::NegInt { dst, src },
             NativeOp::NegFloat => Self::NegFloat { dst, src },
             NativeOp::Not => Self::Not { dst, src },
-            _ => unreachable!("internal error: {op:?} takes two operands"),
+            _ => unreachable!("{op:?} takes two operands"),
         }
     }
 

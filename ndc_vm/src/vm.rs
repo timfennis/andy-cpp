@@ -901,11 +901,11 @@ impl Vm {
                         // A position is never negative.
                         let index = match regs[position] {
                             Value::Int(index) => index as usize,
-                            _ => unreachable!("internal error: GetIterator writes a position"),
+                            _ => unreachable!("GetIterator writes a position"),
                         };
                         let (iterated, out) = read_and_write(regs, iter, dst.index());
                         let Value::Object(object) = iterated else {
-                            unreachable!("internal error: GetIterator writes an object");
+                            unreachable!("GetIterator writes an object");
                         };
                         // A list or tuple is read at the position after it,
                         // which moves on; any other cursor counts itself.
@@ -931,7 +931,7 @@ impl Vm {
                                     end: short_jump(ip, offset, far_jumps),
                                 };
                             }
-                            _ => unreachable!("internal error: GetIterator writes an iterable"),
+                            _ => unreachable!("GetIterator writes an iterable"),
                         };
                         if found.is_none() {
                             ip = short_jump(ip, offset, far_jumps);
@@ -1037,9 +1037,9 @@ impl Vm {
         let cursor = match &self.stack[iter] {
             Value::Object(object) => match object.as_ref() {
                 Object::LazyCursor(cursor) => Rc::clone(cursor),
-                _ => unreachable!("internal error: LazyNext's register holds a lazy cursor"),
+                _ => unreachable!("LazyNext's register holds a lazy cursor"),
             },
-            _ => unreachable!("internal error: LazyNext's register holds a lazy cursor"),
+            _ => unreachable!("LazyNext's register holds a lazy cursor"),
         };
         let next = cursor.borrow_mut().next(self)?;
         match next {
@@ -1154,7 +1154,7 @@ impl Vm {
         args: usize,
     ) -> Result<(), VmError> {
         let StaticType::Function { return_type, .. } = typ else {
-            unreachable!("internal error: a checked function is used as a function type");
+            unreachable!("a checked function is used as a function type");
         };
         // The function type it's used as may take more than the function
         // does, as `fn(Any) -> Int` would of a function taking an Int.
@@ -1632,10 +1632,10 @@ fn make_map(regs: &mut [Value; WINDOW], base: Reg, pairs: u16, default: DefaultK
         DefaultKind::Make => {
             let Value::Object(object) = std::mem::replace(&mut values[2 * pairs], Value::None)
             else {
-                unreachable!("internal error: a map's default to call is a function");
+                unreachable!("a map's default to call is a function");
             };
             let Object::Function(function) = object.as_ref() else {
-                unreachable!("internal error: a map's default to call is a function");
+                unreachable!("a map's default to call is a function");
             };
             Some(MapDefault::Make(Rc::new(function.clone())))
         }
@@ -1650,10 +1650,10 @@ fn list_push(regs: &mut [Value; WINDOW], list: Reg, src: Reg) {
     debug_assert_ne!(list, src, "internal error: a list is pushed onto itself");
     let value = std::mem::replace(&mut regs[src.index()], Value::None);
     let Value::Object(object) = &regs[list.index()] else {
-        unreachable!("internal error: ListPush's register holds a list");
+        unreachable!("ListPush's register holds a list");
     };
     let Object::List(list) = object.as_ref() else {
-        unreachable!("internal error: ListPush's register holds a list");
+        unreachable!("ListPush's register holds a list");
     };
     list.borrow_mut().push(value);
 }
@@ -1669,10 +1669,10 @@ fn map_insert(regs: &mut [Value; WINDOW], map: Reg, key: Reg, value: Reg) {
     let key = std::mem::replace(&mut regs[key.index()], Value::None);
     let value = std::mem::replace(&mut regs[value.index()], Value::None);
     let Value::Object(object) = &regs[map.index()] else {
-        unreachable!("internal error: MapInsert's register holds a map");
+        unreachable!("MapInsert's register holds a map");
     };
     let Object::Map { entries, .. } = object.as_ref() else {
-        unreachable!("internal error: MapInsert's register holds a map");
+        unreachable!("MapInsert's register holds a map");
     };
     entries.borrow_mut().insert(key, value);
 }
@@ -1681,10 +1681,10 @@ fn map_insert(regs: &mut [Value; WINDOW], map: Reg, key: Reg, value: Reg) {
 #[inline(never)]
 fn memoize(register: &mut Value) {
     let Value::Object(object) = register else {
-        unreachable!("internal error: Memoize's register holds a function");
+        unreachable!("Memoize's register holds a function");
     };
     let Object::Function(function) = object.as_ref() else {
-        unreachable!("internal error: Memoize's register holds a function");
+        unreachable!("Memoize's register holds a function");
     };
     *register = Value::function(Function::Memoized {
         cache: Rc::default(),
@@ -1717,19 +1717,19 @@ fn global_native(globals: &[Value], slot: usize) -> &Rc<NativeFunction> {
     match &globals[slot] {
         Value::Object(object) => match object.as_ref() {
             Object::Function(Function::Native(native)) => native,
-            _ => unreachable!("internal error: global slot {slot} holds no native"),
+            _ => unreachable!("global slot {slot} holds no native"),
         },
-        _ => unreachable!("internal error: global slot {slot} holds no native"),
+        _ => unreachable!("global slot {slot} holds no native"),
     }
 }
 
 /// A new string with the text of `constant`, a string.
 fn new_string(constant: &Value) -> Value {
     let Value::Object(object) = constant else {
-        unreachable!("internal error: MakeString's constant is a string");
+        unreachable!("MakeString's constant is a string");
     };
     let Object::String(text) = object.as_ref() else {
-        unreachable!("internal error: MakeString's constant is a string");
+        unreachable!("MakeString's constant is a string");
     };
     Value::string(text.borrow().as_str())
 }
@@ -1755,7 +1755,7 @@ fn binary(
 fn binary_error(op: NativeOp, left: &Value, right: &Value) -> VmError {
     match op.binary(left, right) {
         Err(error) => error,
-        Ok(_) => unreachable!("internal error: {op:?} failed on its fast path only"),
+        Ok(_) => unreachable!("{op:?} failed on its fast path only"),
     }
 }
 
@@ -1765,7 +1765,7 @@ fn binary_error(op: NativeOp, left: &Value, right: &Value) -> VmError {
 fn compare(op: NativeOp, left: &Value, right: &Value) -> Result<bool, VmError> {
     match op.binary(left, right)? {
         Value::Bool(holds) => Ok(holds),
-        _ => unreachable!("internal error: {op:?} is a comparison"),
+        _ => unreachable!("{op:?} is a comparison"),
     }
 }
 

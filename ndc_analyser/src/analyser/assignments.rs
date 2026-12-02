@@ -283,7 +283,7 @@ impl Analyser {
             // Each target gets the element unpacked for it, as in a `let`.
             AssignmentTarget::Sequence(targets) => {
                 let StaticType::Tuple(stored_types) = stored_type else {
-                    unreachable!("internal error: a sequence target stores a tuple")
+                    unreachable!("a sequence target stores a tuple")
                 };
                 let value_types = self.unpack(value_type, targets.len(), span);
                 for (target, stored_type, value_type) in izip!(targets, stored_types, value_types) {

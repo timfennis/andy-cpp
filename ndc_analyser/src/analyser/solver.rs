@@ -2283,7 +2283,7 @@ impl Analyser {
                 return self.commit_overload(*symbol, type_arguments, arguments, return_type);
             }
             Binding::PerPosition { overloads, .. } => overloads,
-            Binding::None => unreachable!("internal error: a call that picked nothing commits"),
+            Binding::None => unreachable!("a call that picked nothing commits"),
         };
         // An operator on tuples applies an overload at each position, with a
         // scalar operand used at every position.
