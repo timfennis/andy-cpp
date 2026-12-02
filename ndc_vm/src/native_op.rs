@@ -74,11 +74,10 @@ impl NativeOp {
             [list, index, value] if self == Self::ListSet => {
                 list_set(list, index, value.clone()).map(|()| Value::unit())
             }
-            _ => Err(VmError::native(format!(
-                "expected {} arguments, got {}",
-                self.arity(),
-                args.len()
-            ))),
+            _ => unreachable!(
+                "internal error: {self:?} is called with the {} arguments it takes",
+                self.arity()
+            ),
         }
     }
 
@@ -90,10 +89,9 @@ impl NativeOp {
             Self::AddInt => int_operation(left, right, "+", i64::checked_add),
             Self::SubInt => int_operation(left, right, "-", i64::checked_sub),
             Self::MulInt => int_operation(left, right, "*", i64::checked_mul),
-            Self::AddFloat => float_operation(left, right, |left, right| left + right),
-            Self::SubFloat => float_operation(left, right, |left, right| left - right),
-            Self::MulFloat => float_operation(left, right, |left, right| left * right),
-            Self::DivFloat => float_operation(left, right, |left, right| left / right),
+            Self::AddFloat | Self::SubFloat | Self::MulFloat | Self::DivFloat => {
+                Ok(self.float(left, right))
+            }
             Self::Less => compare(left, right).map(|ordering| Value::Bool(ordering.is_lt())),
             Self::LessEqual => compare(left, right).map(|ordering| Value::Bool(ordering.is_le())),
             Self::Greater => compare(left, right).map(|ordering| Value::Bool(ordering.is_gt())),
@@ -112,36 +110,55 @@ impl NativeOp {
         }
     }
 
-    /// What a unary op returns for `value`.
+    /// What a `Float` op returns for `left` and `right`, two `Float`s:
+    /// `1.5 + 1.0` is `2.5`.
+    #[inline(always)]
+    pub(crate) fn float(self, left: &Value, right: &Value) -> Value {
+        let (Value::Float(left), Value::Float(right)) = (left, right) else {
+            unreachable!("internal error: the operands of {self:?} are Floats");
+        };
+        Value::Float(match self {
+            Self::AddFloat => left + right,
+            Self::SubFloat => left - right,
+            Self::MulFloat => left * right,
+            Self::DivFloat => left / right,
+            _ => unreachable!("internal error: {self:?} isn't an operation on Floats"),
+        })
+    }
+
+    /// What a unary op returns for `value`: `-(1.5)` is `-1.5`, and an
+    /// `Int` negation that overflows fails.
     #[inline(always)]
     pub(crate) fn unary(self, value: &Value) -> Result<Value, VmError> {
-        match (self, value) {
-            (Self::NegInt, Value::Int(value)) => value
-                .checked_neg()
-                .map(Value::Int)
-                .ok_or_else(|| VmError::native("integer negation overflowed")),
-            (Self::NegFloat, Value::Float(value)) => Ok(Value::Float(-value)),
-            (Self::Not, Value::Bool(value)) => Ok(Value::Bool(!value)),
-            (Self::NegInt, value) => Err(wrong_operand(
-                "(Int)",
-                &format!("({})", value.diagnostic_type()),
-            )),
-            (Self::NegFloat, value) => Err(wrong_operand(
-                "(Float)",
-                &format!("({})", value.diagnostic_type()),
-            )),
-            (Self::Not, value) => Err(wrong_operand(
-                "(Bool)",
-                &format!("({})", value.diagnostic_type()),
-            )),
+        match self {
+            Self::NegInt => {
+                let Value::Int(value) = value else {
+                    unreachable!("internal error: the operand of {self:?} is an Int");
+                };
+                value
+                    .checked_neg()
+                    .map(Value::Int)
+                    .ok_or_else(|| VmError::native("integer negation overflowed"))
+            }
+            Self::NegFloat | Self::Not => Ok(self.infallible_unary(value)),
             _ => unreachable!("internal error: {self:?} takes two operands"),
+        }
+    }
+
+    /// What `NegFloat` or `Not`, which can't fail, returns for `value`, a
+    /// `Float` or a `Bool`.
+    #[inline(always)]
+    pub(crate) fn infallible_unary(self, value: &Value) -> Value {
+        match (self, value) {
+            (Self::NegFloat, Value::Float(value)) => Value::Float(-value),
+            (Self::Not, Value::Bool(value)) => Value::Bool(!value),
+            _ => unreachable!("internal error: the operand of {self:?} is the type it takes"),
         }
     }
 }
 
 /// The element of the list `list` at the `Int` `index`, counting a negative
-/// one from the end: `None` if there's none there, or if they aren't a list
-/// and an `Int`, which [`list_index_error`] tells apart.
+/// one from the end: `None` if there's none there.
 #[inline(always)]
 pub(crate) fn list_element(list: &Value, index: &Value) -> Option<Value> {
     if let (Value::Object(object), Value::Int(index)) = (list, index)
@@ -165,18 +182,16 @@ fn list_position(index: i64, len: usize) -> Option<usize> {
     (position < len).then_some(position)
 }
 
-/// What `list[index]` fails with when [`list_element`] found nothing.
+/// What `list[index]` fails with when [`list_element`] found nothing: the
+/// `Int` `index` is past an end of the list `list`.
 #[cold]
 #[inline(never)]
 pub(crate) fn list_index_error(list: &Value, index: &Value) -> VmError {
-    let Value::Object(object) = list else {
-        return VmError::native(format!("cannot index into {}", list.static_type()));
+    let (Value::Object(object), Value::Int(index)) = (list, index) else {
+        unreachable!("internal error: a list is indexed by an Int");
     };
     let Object::List(elements) = object.as_ref() else {
-        return VmError::native(format!("cannot index into {}", list.static_type()));
-    };
-    let Value::Int(index) = index else {
-        return VmError::native("Invalid list index. List indices must be Int values.");
+        unreachable!("internal error: a list is indexed by an Int");
     };
     list_out_of_bounds(*index, elements.borrow().len())
 }
@@ -207,18 +222,6 @@ fn list_set_error(list: &Value, index: &Value) -> VmError {
         return VmError::native(
             "Mutation error: you cannot mutate a value in a list while you're iterating over this list",
         );
-    }
-    let Value::Object(object) = list else {
-        return VmError::native(format!(
-            "cannot insert into {} at index",
-            list.static_type()
-        ));
-    };
-    if !matches!(object.as_ref(), Object::List(_)) {
-        return VmError::native(format!(
-            "cannot insert into {} at index",
-            list.static_type()
-        ));
     }
     list_index_error(list, index)
 }
@@ -264,32 +267,8 @@ fn int_operation(
         (Value::Int(left), Value::Int(right)) => operation(*left, *right)
             .map(Value::Int)
             .ok_or_else(|| integer_overflow(*left, operator, *right)),
-        (Value::Int(_), other) | (other, _) => {
-            Err(wrong_operand("Int", &other.diagnostic_type().to_string()))
-        }
+        _ => unreachable!("internal error: the operands of `{operator}` are Ints"),
     }
-}
-
-/// `operation` of two `Float`s.
-#[inline(always)]
-fn float_operation(
-    left: &Value,
-    right: &Value,
-    operation: fn(f64, f64) -> f64,
-) -> Result<Value, VmError> {
-    match (left, right) {
-        (Value::Float(left), Value::Float(right)) => Ok(Value::Float(operation(*left, *right))),
-        (Value::Float(_), other) | (other, _) => {
-            Err(wrong_operand("Float", &other.diagnostic_type().to_string()))
-        }
-    }
-}
-
-/// Operands that aren't what the op takes, as its native reports them.
-#[cold]
-#[inline(never)]
-fn wrong_operand(expected: &str, got: &str) -> VmError {
-    VmError::native(format!("expected {expected}, got {got}"))
 }
 
 /// What an `Int` operation that overflows, or has no result, fails with:
