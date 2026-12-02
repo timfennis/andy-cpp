@@ -1,0 +1,8 @@
+// A `;` with no statement before it, at the top level or in a block, is an
+// empty statement and does nothing.
+// expect-output: 1
+// expect-output: 5
+;;
+print(1);;
+let x = { ; 5 };;
+print(x);
