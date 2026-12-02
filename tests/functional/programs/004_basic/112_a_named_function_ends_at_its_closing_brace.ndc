@@ -1,0 +1,12 @@
+// A statement that starts with a named function ends at its closing brace, so
+// a tuple or a list on the next line starts a statement of its own instead of
+// calling or indexing the function. An anonymous function can still be called
+// where it's written.
+// expect-output: (1,2)
+// expect-output: [3,4]
+// expect-output: 6
+fn f(x) { x + 1 }
+(1, 2).print;
+pure fn g(x) { x * 2 }
+[3, 4].print;
+fn(x) { x + 1 }(5).print;
