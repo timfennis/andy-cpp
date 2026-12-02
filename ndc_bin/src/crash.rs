@@ -10,7 +10,7 @@
 //! Please report it, with the program that caused it, at https://github.com/timfennis/andy-cpp/issues
 //!
 //! thread 'main' panicked at ndc_vm/src/vm.rs:757:30:
-//! internal error: entered unreachable code: internal error: a condition is a Bool
+//! internal error: entered unreachable code: a condition is a Bool
 //! note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 //! ```
 
