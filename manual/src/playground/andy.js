@@ -6,6 +6,8 @@ import init, {
   highlight_spans as highlightSpans,
 } from "./pkg/ndc_wasm.js";
 
+export { playgroundUrl, shareUrl, codeFromHash } from "./share.js";
+
 let loading = null;
 let loaded = false;
 
@@ -167,29 +169,6 @@ export function resultHtml({ output = "", value = "", error = null, stopped = fa
   if (value) html += (output && !output.endsWith("\n") ? "\n" : "") + highlight(value) + "\n";
   if (error) html += `<span class="ndc-error">${escape(error)}</span>`;
   return html;
-}
-
-/** A link to the playground page that opens with `code` in the editor. */
-export function playgroundUrl(code) {
-  let binary = "";
-  for (const byte of new TextEncoder().encode(code)) binary += String.fromCharCode(byte);
-  const base64 = btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-  return new URL(`index.html#code=${base64}`, import.meta.url).href;
-}
-
-/** The code a `playgroundUrl` link carries, if the page was opened with one. */
-export function codeFromHash(hash = location.hash) {
-  const base64 = new URLSearchParams(hash.slice(1)).get("code");
-  if (!base64) return null;
-  try {
-    const binary = atob(base64.replace(/-/g, "+").replace(/_/g, "/"));
-    return new TextDecoder().decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
-  } catch {
-    return null;
-  }
 }
 
 /** Turns `container` into a code editor: a transparent textarea over the
