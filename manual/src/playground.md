@@ -15,6 +15,8 @@ The editor knows the language the way an editor with the language server does:
   documentation.
 - <kbd>F12</kbd>, or <kbd>Ctrl</kbd>+click, jumps to where a name is declared.
 - Tick **Vim** for vim's keys; `:w` runs the program.
+- **Share** copies a link that opens the playground with your code in it. The
+  code travels in the link itself, compressed, so nothing is stored anywhere.
 
 The examples in this manual can be run too: hover over one and press the ▶
 button, or the button next to it to open the example in the playground.
