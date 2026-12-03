@@ -124,16 +124,25 @@ shuffled([1, 2, 3, 4, 5])
       if (code !== null) editor.value = code;
     });
 
-    // A link to this code: in the address bar, and on the clipboard if the
-    // browser lets us. Embedded in the manual, the manual's address stays.
+    // A link to this code: on the clipboard, and in the address bar unless
+    // the manual embeds the page. Safari only lets a click write to the
+    // clipboard before anything is awaited, so the write starts right away
+    // with the link still to come. Where the clipboard refuses, the link is
+    // shown to copy by hand.
     $("share").onclick = async () => {
-      const url = await shareUrl(editor.value);
+      const link = shareUrl(editor.value);
+      const copied = typeof ClipboardItem === "undefined"
+        ? link.then((url) => navigator.clipboard.writeText(url))
+        : navigator.clipboard.write([
+            new ClipboardItem({ "text/plain": link.then((url) => new Blob([url], { type: "text/plain" })) }),
+          ]);
+      const url = await link;
       if (!embedded) history.replaceState(null, "", url);
       try {
-        await navigator.clipboard.writeText(url);
+        await copied;
         status.textContent = "Link copied";
       } catch {
-        status.textContent = embedded ? "Couldn't copy the link" : "Link in the address bar";
+        prompt("Copy this link:", url);
       }
     };
 

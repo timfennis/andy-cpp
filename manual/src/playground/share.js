@@ -12,8 +12,13 @@ export function playgroundUrl(code) {
  * compressed one, unless the browser can't compress or it comes out longer. */
 export async function shareUrl(code) {
   const plain = playgroundUrl(code);
-  if (typeof CompressionStream === "undefined") return plain;
-  const compressed = url("z", await transform(new TextEncoder().encode(code), new CompressionStream("deflate-raw")));
+  let compressed;
+  try {
+    compressed = url("z", await transform(new TextEncoder().encode(code), new CompressionStream("deflate-raw")));
+  } catch {
+    // No CompressionStream, or one without "deflate-raw" (Chrome before 103).
+    return plain;
+  }
   return compressed.length < plain.length ? compressed : plain;
 }
 
