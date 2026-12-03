@@ -1,0 +1,14 @@
+assert_eq(cross((3, 4), (2, 1)), -5);
+
+// Positive towards where rot90 points, negative away, zero when parallel.
+let v = (2, 5);
+assert(cross(v, rot90(v)) > 0);
+assert(cross(v, rot270(v)) < 0);
+assert_eq(cross(v, (4, 10)), 0);
+assert_eq(cross(v, v), 0);
+
+// Its size is the area of the parallelogram: a 3 by 2 rectangle.
+assert_eq(cross((3, 0), (0, 2)), 6);
+
+assert_eq(cross((1.5, 0.0), (0.0, 2.0)), 3.0);
+assert_eq(cross((1n, 0n), (0n, 1n)), 1n);

@@ -1,0 +1,2 @@
+// expect-error: No function called 'dot' found that matches the arguments
+dot((1, 2), (1, 2, 3))

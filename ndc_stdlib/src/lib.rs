@@ -14,6 +14,7 @@ pub mod math;
 pub mod sequence;
 pub mod string;
 pub mod value;
+pub mod vector;
 
 #[cfg(feature = "crypto")]
 pub mod crypto;
@@ -49,6 +50,7 @@ pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
     serde::register(env);
     string::register(env);
     value::register(env);
+    vector::register(env);
 }
 
 /// The `N` arguments of a native that takes `N`, as an array to take apart:

@@ -1,0 +1,7 @@
+assert_eq(manhattan((0, 0), (3, 4)), 7);
+assert_eq(manhattan((3, 4), (0, 0)), 7);
+assert_eq(manhattan((1, -1, 5), (-2, 3, 5)), 7);
+assert_eq(manhattan((2, 2), (2, 2)), 0);
+
+assert_eq(manhattan((0.5, 0.0), (0.0, 1.5)), 2.0);
+assert_eq(manhattan((0n, 0n), (-3n, 4n)), 7n);

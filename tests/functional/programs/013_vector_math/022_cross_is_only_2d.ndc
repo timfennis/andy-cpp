@@ -1,0 +1,2 @@
+// expect-error: No function called 'cross' found that matches the arguments
+cross((1, 2, 3), (4, 5, 6))
