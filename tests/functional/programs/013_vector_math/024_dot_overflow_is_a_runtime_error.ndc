@@ -1,0 +1,2 @@
+// expect-error: integer operation overflowed or is undefined
+dot((9223372036854775807, 1), (2, 1))

@@ -1,0 +1,2 @@
+// expect-error: No function called 'rot90' found that matches the arguments
+rot90(("a", "b"))

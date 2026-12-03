@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 use std::ops::{Add, Div, Mul, Neg, Not, Rem, Sub};
 
 #[derive(Clone, Copy)]
-enum BinaryOperation {
+pub(crate) enum BinaryOperation {
     Add,
     Sub,
     Mul,
@@ -264,6 +264,22 @@ fn register_binary_arithmetic(env: &mut FunctionRegistry<NativeSpec>) {
             }
         }
     }
+}
+
+/// `operation` on two numbers of the same kind, `mode`, as the operator with
+/// those operands does it: an `Int` result that overflows is an error.
+pub(crate) fn same_mode_binary(
+    operation: BinaryOperation,
+    mode: NumericMode,
+    left: &Value,
+    right: &Value,
+) -> Result<Value, VmError> {
+    eval_binary(operation, mode, mode, mode, left, right)
+}
+
+/// The absolute value of a number of the kind `mode`, as `abs` gives it.
+pub(crate) fn absolute(mode: NumericMode, value: &Value) -> Result<Value, VmError> {
+    unary_preserving(std::slice::from_ref(value), mode, PreservingUnary::Abs)
 }
 
 fn eval_binary(

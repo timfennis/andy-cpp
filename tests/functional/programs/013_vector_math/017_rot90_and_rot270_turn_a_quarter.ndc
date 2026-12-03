@@ -1,0 +1,18 @@
+// rot90 multiplies by i: (a, b) gives (-b, a). In (row, column) coordinates
+// that turns right into up.
+assert_eq(rot90((0, 1)), (-1, 0));
+assert_eq(rot90((3, 4)), (-4, 3));
+assert_eq(rot270((3, 4)), (4, -3));
+
+// Four quarter turns are a whole turn, and rot270 undoes rot90.
+let v = (5, -2);
+assert_eq(v.rot90.rot90.rot90.rot90, v);
+assert_eq(rot270(rot90(v)), v);
+
+// Every kind of number keeps its kind.
+assert_eq(rot90((1.5, 2.0)), (-2.0, 1.5));
+assert_eq(rot90((1n, 2n)), (-2n, 1n));
+
+// A rotated Int vector is still a set key.
+let seen = %{rot90((0, 1))};
+assert((-1, 0) in seen);
