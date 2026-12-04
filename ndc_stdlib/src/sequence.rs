@@ -70,10 +70,7 @@ fn backwards(seq: &Value, name: &str) -> anyhow::Result<Box<dyn Iterator<Item = 
                 )));
             }
             Object::Range(range) => {
-                return Ok(match range.bounds() {
-                    Some((first, last)) => Box::new((first..=last).rev().map(Value::Int)),
-                    None => Box::new(std::iter::empty()),
-                });
+                return Ok(Box::new(range.reversed().ints().map(Value::Int)));
             }
             Object::RangeFrom(_) => {
                 return Err(anyhow!(
@@ -176,7 +173,7 @@ mod inner {
                 Object::MinHeap(h) => h.borrow().iter().any(|v| v.0.0 == *elem),
                 Object::MaxHeap(h) => h.borrow().iter().any(|v| v.0 == *elem),
                 Object::Range(range) => matches!(*elem, Value::Int(n) if range.contains(n)),
-                Object::RangeFrom(start) => matches!(*elem, Value::Int(n) if n >= *start),
+                Object::RangeFrom(range) => matches!(*elem, Value::Int(n) if range.contains(n)),
                 _ => false,
             },
             _ => false,

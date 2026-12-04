@@ -7,7 +7,7 @@ mod string;
 pub use function::*;
 pub use number::{AdvancedNumber, BinaryOperatorError, ExactFraction, NumberToFloatError};
 pub use numeric::{NumericMode, NumericRef};
-pub use range::Range;
+pub use range::{Ints, Range, RangeFrom, Walk};
 pub use string::VmString;
 
 use crate::hash_map::HashMap;
@@ -136,7 +136,7 @@ pub enum Object {
     /// `a..b` or `a..=b`.
     Range(Range),
     /// `a..`: the `Int`s from `a` on, up to the largest.
-    RangeFrom(i64),
+    RangeFrom(RangeFrom),
     /// `lazy(xs)` and what the functions that take one give.
     Lazy(Lazy),
     /// Where a `for` loop over a deque, string, map, heap or range has got
@@ -199,8 +199,8 @@ impl Value {
         Self::Object(Rc::new(Object::Range(range)))
     }
 
-    pub fn range_from(start: i64) -> Self {
-        Self::Object(Rc::new(Object::RangeFrom(start)))
+    pub fn range_from(range: RangeFrom) -> Self {
+        Self::Object(Rc::new(Object::RangeFrom(range)))
     }
 
     pub fn list(values: Vec<Self>) -> Self {
@@ -1061,7 +1061,7 @@ fn display_contents(object: &Object, f: &mut Formatter<'_>) -> fmt::Result {
         Object::LazyCursor(_) => write!(f, "<lazy cursor>"),
         Object::Cursor(_) => write!(f, "<cursor>"),
         Object::Range(range) => write!(f, "{range}"),
-        Object::RangeFrom(start) => write!(f, "{start}.."),
+        Object::RangeFrom(range) => write!(f, "{range}"),
         Object::Deque(d) => write!(f, "Deque(len={})", d.borrow().len()),
         Object::MinHeap(h) => write!(f, "MinHeap(len={})", h.borrow().len()),
         Object::MaxHeap(h) => write!(f, "MaxHeap(len={})", h.borrow().len()),
@@ -1115,7 +1115,7 @@ impl fmt::Debug for Object {
             Self::LazyCursor(_) => write!(f, "<lazy cursor>"),
             Self::Cursor(_) => write!(f, "<cursor>"),
             Self::Range(range) => write!(f, "{range}"),
-            Self::RangeFrom(start) => write!(f, "{start}.."),
+            Self::RangeFrom(range) => write!(f, "{range}"),
             Self::Deque(d) => write!(f, "Deque(len={})", d.borrow().len()),
             Self::MinHeap(h) => write!(f, "MinHeap(len={})", h.borrow().len()),
             Self::MaxHeap(h) => write!(f, "MaxHeap(len={})", h.borrow().len()),
@@ -1408,9 +1408,9 @@ impl Hash for Object {
                 state.write_u8(16);
                 range.hash(state);
             }
-            Self::RangeFrom(start) => {
+            Self::RangeFrom(range) => {
                 state.write_u8(17);
-                start.hash(state);
+                range.hash(state);
             }
             Self::Struct { info, fields } => {
                 state.write_u8(15);

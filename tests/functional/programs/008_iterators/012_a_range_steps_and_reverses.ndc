@@ -1,0 +1,46 @@
+// `step_by` gives every nth Int of a range, from its first, and `reversed`
+// gives its Ints in the opposite order; both give a range, which knows its
+// length and what's in it without counting. The order of the two matters,
+// as in Rust: reversing first counts down from the last Int.
+// expect-output: [0,5,10,15] 4 true false
+// expect-output: [10,7,4,1] [9,6,3,0] [1,4,7,10]
+// expect-output: [3,2,1,0] [] [] 0
+// expect-output: true true true false true
+// expect-output: (0..10).step_by(3) reversed(0..4) reversed((1..=10).step_by(3)) (5..).step_by(10)
+// expect-output: [5,15,25] true false
+// expect-output: [9223372036854775803,9223372036854775805,9223372036854775807]
+// expect-output: [-9223372036854775808,-1,9223372036854775806]
+// expect-output: low
+
+let fives = (0..20).step_by(5);
+print([x for x in fives], len(fives), 10 in fives, 11 in fives);
+
+print(
+    [x for x in reversed(0..11).step_by(3)],
+    [x for x in reversed((0..11).step_by(3))],
+    [x for x in reversed(reversed(0..11).step_by(3))],
+);
+
+print([x for x in reversed(0..4)], [x for x in reversed(10..0)], [x for x in (10..0).step_by(2)], len(reversed(4..2)));
+
+print(
+    (0..20).step_by(2).step_by(3) == (0..20).step_by(6),
+    (0..10).step_by(3) == (0..=9).step_by(3),
+    (0..3).step_by(5) == (0..1),
+    reversed(0..4) == (0..4),
+    reversed(2..=2) == (2..3),
+);
+
+print((0..10).step_by(3), reversed(0..4), reversed(0..11).step_by(3), (5..).step_by(10));
+
+let tens = (5..).step_by(10);
+print(tens.take(3).list(), 25 in tens, 26 in tens);
+
+let max = 9223372036854775807;
+print([x for x in (max - 4..=max).step_by(2)]);
+
+let min = -9223372036854775807 - 1;
+print([x for x in (min..=max).step_by(9223372036854775807).step_by(1)]);
+
+let names = %{(0..10).step_by(2): "low"};
+print(names[(0..=8).step_by(2)]);

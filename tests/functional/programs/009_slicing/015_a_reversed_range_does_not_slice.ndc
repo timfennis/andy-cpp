@@ -1,0 +1,4 @@
+// Reversing the slice gives its elements backwards.
+// expect-error: a reversed range can't slice: reverse the slice instead
+let xs = [1, 2, 3];
+print(xs[reversed(0..-1)]);

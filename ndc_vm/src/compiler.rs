@@ -2190,7 +2190,8 @@ impl Compiler {
                         );
                         IterNextKind::Range(counter)
                     }
-                    // So does any other range: a range is a value, which
+                    // So does any other range, in three registers, as it may
+                    // count in steps or down: a range is a value, which
                     // iterating over doesn't change.
                     _ if matches!(
                         self.analysis.expr_types.get(&sequence.id),
@@ -2198,9 +2199,10 @@ impl Compiler {
                     ) =>
                     {
                         let counter = self.alloc_temp(sequence_span)?;
-                        let last = self.alloc_temp(sequence_span)?;
+                        self.alloc_temp(sequence_span)?;
+                        let step = self.alloc_temp(sequence_span)?;
                         self.compile_expr(sequence.clone(), Dest::Reg(counter))?;
-                        self.next_temp = last.index() + 1;
+                        self.next_temp = step.index() + 1;
                         self.emit(
                             Instr::ForRange {
                                 counter,
@@ -2208,7 +2210,7 @@ impl Compiler {
                             },
                             sequence_span,
                         );
-                        IterNextKind::Range(counter)
+                        IterNextKind::Steps(counter)
                     }
                     _ => {
                         // The iterator takes the sequence's temporary, or one
@@ -2980,6 +2982,8 @@ impl CompileError {
 enum IterNextKind {
     Iterator(Reg),
     Range(Reg),
+    /// A range value, which may count in steps or down.
+    Steps(Reg),
 }
 
 impl IterNextKind {
@@ -2993,6 +2997,11 @@ impl IterNextKind {
                 offset: 0,
             },
             Self::Range(counter) => Instr::ForRangeNext {
+                counter,
+                dst,
+                offset: 0,
+            },
+            Self::Steps(counter) => Instr::ForRangeStepNext {
                 counter,
                 dst,
                 offset: 0,

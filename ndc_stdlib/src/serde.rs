@@ -97,9 +97,7 @@ fn object_to_json(
         Object::Some(inner) if lossy => value_to_json(inner, lossy, active),
         Object::Some(_) => bail!("cannot convert an option to JSON, unwrap it first"),
         Object::Range(range) if lossy => {
-            let values = range.bounds().map_or(Vec::new(), |(first, last)| {
-                (first..=last).map(|n| json!(n)).collect()
-            });
+            let values = range.ints().map(|n| json!(n)).collect();
             Ok(JsonValue::Array(values))
         }
         Object::Range(_) => {

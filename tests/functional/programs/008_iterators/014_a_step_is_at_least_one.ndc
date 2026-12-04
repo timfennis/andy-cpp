@@ -1,0 +1,3 @@
+// A step counts up; `reversed` counts down.
+// expect-error: step_by takes a step of at least 1, not -1: use reversed to count down
+print((0..10).step_by(-1));

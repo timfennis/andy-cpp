@@ -11,6 +11,7 @@ pub mod index;
 pub mod lazy;
 pub mod list;
 pub mod math;
+pub mod range;
 pub mod sequence;
 pub mod string;
 pub mod value;
@@ -44,6 +45,7 @@ pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
     rand::register(env);
     #[cfg(feature = "regex")]
     regex::register(env);
+    range::register(env);
     sequence::extra::register(env);
     sequence::register(env);
     #[cfg(feature = "serde")]

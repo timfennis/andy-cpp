@@ -180,6 +180,8 @@ fn unclamped_slice_index(i: i64, size: usize) -> i64 {
 enum VmOffset {
     Element(usize),
     Range(usize, usize),
+    /// The positions of the elements a range with a step picks, in order.
+    Picks(Vec<usize>),
 }
 
 fn char_index_to_byte_offset(string: &str, index: usize) -> usize {
@@ -197,29 +199,38 @@ fn extract_vm_offset(
 ) -> Result<VmOffset, VmError> {
     if let Value::Object(obj) = index_value {
         match obj.as_ref() {
+            Object::Range(range) if !range.slices() => {
+                return Err(VmError::native(
+                    "a reversed range can't slice: reverse the slice instead, as in `xs[0..-1].reversed()`",
+                ));
+            }
             Object::Range(range) => {
                 // Detect reversal from the unclamped endpoints, so an out-of-range
                 // reversed range can't collapse to equality once clamped (e.g.
                 // `6..=5` on a 5-element string would otherwise clamp both ends to
                 // 5 and silently yield an empty slice instead of an error).
-                let from_unclamped = unclamped_slice_index(range.start, size);
-                let end_unclamped = unclamped_slice_index(range.end, size);
+                let from_unclamped = unclamped_slice_index(range.start(), size);
+                let end_unclamped = unclamped_slice_index(range.end(), size);
                 if end_unclamped < from_unclamped {
                     return Err(VmError::native(format!(
                         "{from_unclamped}..{end_unclamped} out of bounds"
                     )));
                 }
-                let from_idx = slice_index(range.start, size);
-                let to_idx = slice_index(range.end, size);
-                let to_idx = if range.inclusive {
+                let from_idx = slice_index(range.start(), size);
+                let to_idx = slice_index(range.end(), size);
+                let to_idx = if range.inclusive() {
                     (to_idx + 1).min(size)
                 } else {
                     to_idx
                 };
-                return Ok(VmOffset::Range(from_idx, to_idx));
+                return Ok(stepped(from_idx, to_idx, range.step()));
             }
-            Object::RangeFrom(start) => {
-                return Ok(VmOffset::Range(slice_index(*start, size), size));
+            Object::RangeFrom(range) => {
+                return Ok(stepped(
+                    slice_index(range.start(), size),
+                    size,
+                    range.step(),
+                ));
             }
             _ => {}
         }
@@ -234,6 +245,17 @@ fn extract_vm_offset(
     };
     let idx = element_index(i, size).ok_or_else(|| out_of_bounds(i, container, size))?;
     Ok(VmOffset::Element(idx))
+}
+
+/// The slice from position `from` to `to`, or every `step`th element of it,
+/// from its first: `xs[(0..-1).step_by(2)]` is every other element but the
+/// last.
+fn stepped(from: usize, to: usize, step: u64) -> VmOffset {
+    if step == 1 {
+        return VmOffset::Range(from, to);
+    }
+    let step = usize::try_from(step).unwrap_or(usize::MAX);
+    VmOffset::Picks((from..to).step_by(step).collect())
 }
 
 /// The error for indexing `container`, which holds `size` elements, at `i`:
@@ -301,6 +323,9 @@ fn vm_get_at_index_simple(container: &Value, index_value: &Value) -> Result<Valu
                         })?;
                         Ok(Value::Object(Rc::new(Object::list(values.to_vec()))))
                     }
+                    VmOffset::Picks(picks) => Ok(Value::list(
+                        picks.into_iter().map(|idx| list[idx].clone()).collect(),
+                    )),
                 }
             }
             Object::String(s) => {
@@ -315,6 +340,12 @@ fn vm_get_at_index_simple(container: &Value, index_value: &Value) -> Result<Valu
                         let to = s.get_index(to).unwrap_or(s.len());
                         Ok(Value::string(&s[from..to]))
                     }
+                    VmOffset::Picks(picks) => Ok(Value::string(
+                        picks
+                            .into_iter()
+                            .map(|idx| s.get_char(idx).expect("bounds already checked"))
+                            .collect::<String>(),
+                    )),
                 }
             }
             Object::Tuple(tuple) => match extract_vm_offset(index_value, container, size)? {
@@ -328,6 +359,9 @@ fn vm_get_at_index_simple(container: &Value, index_value: &Value) -> Result<Valu
                         .ok_or_else(|| VmError::native("index out of bounds"))?;
                     Ok(Value::Object(Rc::new(Object::Tuple(values.to_vec()))))
                 }
+                VmOffset::Picks(picks) => Ok(Value::tuple(
+                    picks.into_iter().map(|idx| tuple[idx].clone()).collect(),
+                )),
             },
             Object::Deque(deque) => {
                 let deque = deque.borrow();
@@ -341,6 +375,9 @@ fn vm_get_at_index_simple(container: &Value, index_value: &Value) -> Result<Valu
                             deque.iter().skip(from).take(to - from).cloned().collect();
                         Ok(Value::Object(Rc::new(Object::list(out))))
                     }
+                    VmOffset::Picks(picks) => Ok(Value::list(
+                        picks.into_iter().map(|idx| deque[idx].clone()).collect(),
+                    )),
                 }
             }
             _ => Err(VmError::native(format!(
@@ -386,6 +423,7 @@ fn vm_set_at_index(container: &Value, index_value: &Value, rhs: Value) -> Result
                     list.extend(rhs_vec);
                     list.extend_from_slice(&tail[(to - from)..]);
                 }
+                VmOffset::Picks(_) => return Err(stepped_slice_assignment()),
             }
         }
         Object::String(s) => {
@@ -408,6 +446,7 @@ fn vm_set_at_index(container: &Value, index_value: &Value, rhs: Value) -> Result
                     let to = char_index_to_byte_offset(&s, to);
                     s.replace_range(from..to, &rhs_str);
                 }
+                VmOffset::Picks(_) => return Err(stepped_slice_assignment()),
             }
         }
         Object::Map { entries, .. } => {
@@ -416,4 +455,10 @@ fn vm_set_at_index(container: &Value, index_value: &Value, rhs: Value) -> Result
         _ => unexpected(container),
     }
     Ok(())
+}
+
+/// The error for assigning to the elements a range with a step picks:
+/// `xs[(0..4).step_by(2)] = [1, 2]`.
+fn stepped_slice_assignment() -> VmError {
+    VmError::native("cannot assign to a slice with a stepped range, only with a range like `a..b`")
 }

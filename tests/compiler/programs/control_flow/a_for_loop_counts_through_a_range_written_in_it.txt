@@ -22,7 +22,7 @@
 0014  MakeRange r2, r4, r0
 0015  Copy r4, r2
 0016  ForRange r4
-0017  ForRangeNext r4, r3, +2              -> 0020
+0017  ForRangeStepNext r4, r3, +2          -> 0020
 0018  AddInt r1, r1, r3
 0019  Jump -3                              -> 0017
 0020  Copy r4, r0
