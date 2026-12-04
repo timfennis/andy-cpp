@@ -1,0 +1,12 @@
+// A string's set holds each distinct character once, in the same order as the
+// set of a list of its characters.
+let text = "hello, wörld";
+let chars = text.set;
+assert_eq(chars.len, 10);
+assert_eq(chars, text.list.set);
+assert_eq(string(chars), string(text.list.set));
+assert("ö" in chars);
+assert_eq("".set.len, 0);
+assert_eq("aaaa".set, %{"a"});
+print(chars.len);
+// expect-output: 10

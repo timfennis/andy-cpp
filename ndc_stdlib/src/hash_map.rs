@@ -1,3 +1,4 @@
+use ndc_core::collections::HashSet;
 use ndc_vm::hash_map::HashMap;
 use ndc_vm::value::{MapDefault, Object, Value};
 use std::cell::RefCell;
@@ -217,10 +218,29 @@ mod inner {
     pub fn set(seq: ndc_vm::ValueIter) -> Value {
         use ndc_vm::hash_map::HashMap;
 
-        let entries: HashMap<Value, Value> = seq.map(|v| (v, Value::unit())).collect();
+        let entries: HashMap<Value, Value> = match &seq {
+            ndc_vm::ValueIter::String(chars) => distinct_chars(&chars.rest()),
+            _ => seq.map(|v| (v, Value::unit())).collect(),
+        };
 
         Value::Object(Rc::new(Object::map(entries, None)))
     }
+}
+
+/// The set of the characters of `chars`, with a string made only for each
+/// distinct one: `"hello"` makes four, not five. It reserves room for every
+/// character and inserts them in the order they first appear, as collecting
+/// a string's characters does, so the set iterates in the same order.
+fn distinct_chars(chars: &str) -> HashMap<Value, Value> {
+    let mut seen = HashSet::default();
+    let mut entries = HashMap::default();
+    entries.reserve(chars.chars().count());
+    for ch in chars.chars() {
+        if seen.insert(ch) {
+            entries.insert(Value::string(ch.to_string()), Value::unit());
+        }
+    }
+    entries
 }
 
 fn union<K, V>(left: &HashMap<K, V>, right: &HashMap<K, V>) -> HashMap<K, V>

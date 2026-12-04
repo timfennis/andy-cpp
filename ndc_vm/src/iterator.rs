@@ -1,7 +1,7 @@
 use crate::lazy::LazyCursor;
 use crate::value::{Ints, VmString};
 use crate::{Object, OrdValue, Value};
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::rc::Rc;
@@ -282,6 +282,15 @@ pub struct StringIter {
 impl StringIter {
     pub fn new(string: Rc<VmString>) -> Self {
         Self { string, index: 0 }
+    }
+
+    /// The characters this cursor hasn't given yet, read without making a
+    /// value for each: after one element of `"abc"`, `"bc"`.
+    pub fn rest(&self) -> Ref<'_, str> {
+        Ref::map(self.string.indexed(), |chars| {
+            let from = chars.get_index(self.index).unwrap_or(chars.len());
+            &chars[from..]
+        })
     }
 
     fn next(&mut self) -> Option<Value> {
