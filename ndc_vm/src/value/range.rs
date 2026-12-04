@@ -23,14 +23,14 @@ pub struct Range {
     descending: bool,
 }
 
-/// Where counting through a range starts, and how: its first `Int`, how
-/// many come after it, and what to add to get from one to the next. The
-/// sum may wrap around, but only after the last `Int`, as `after` stops the
-/// counting first.
+/// How to count through a range: from its first `Int` to its last, adding
+/// `delta` to get from one to the next, which lands on the last exactly.
+/// Adding may wrap around, as a step can be more than `i64::MAX`, and it
+/// still adds the step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Walk {
     pub first: i64,
-    pub after: u64,
+    pub last: i64,
     pub delta: i64,
 }
 
@@ -93,25 +93,22 @@ impl Range {
         })
     }
 
-    /// How to count through the range, or `None` if it has no `Int`s.
+    /// How to count through the range, or `None` if it has no `Int`s. A
+    /// range with a step of more than 1 ends on its lowest and highest, so
+    /// counting either way lands on the other.
     pub fn walk(&self) -> Option<Walk> {
         let (lowest, highest) = self.bounds()?;
-        // At most the span from `i64::MIN` to `i64::MAX`, which is
-        // `u64::MAX`.
-        let after = (span(lowest, highest) / u128::from(self.step)) as u64;
-        // The step may be more than `i64::MAX`; adding it as an `i64` that
-        // wraps around adds it all the same.
         let step = self.step as i64;
         Some(if self.descending {
             Walk {
                 first: highest,
-                after,
+                last: lowest,
                 delta: step.wrapping_neg(),
             }
         } else {
             Walk {
                 first: lowest,
-                after,
+                last: highest,
                 delta: step,
             }
         })
@@ -119,7 +116,7 @@ impl Range {
 
     /// Its `Int`s, in order.
     pub fn ints(&self) -> Ints {
-        Ints::new(self.walk())
+        Ints::new(self.walk(), self.step, self.descending)
     }
 
     /// Every `step`th `Int` of the range, from its first: `(0..10).step_by(3)`
@@ -241,18 +238,24 @@ impl RangeFrom {
         self.start <= n && span(self.start, n).is_multiple_of(u128::from(self.step))
     }
 
-    /// How to count through it, up to the largest `Int`.
+    /// How to count through it, up to the largest `Int` it reaches.
     pub fn walk(&self) -> Walk {
+        let span = i64::MAX.wrapping_sub(self.start) as u64;
+        let reach = if self.step == 1 {
+            span
+        } else {
+            span / self.step * self.step
+        };
         Walk {
             first: self.start,
-            after: (span(self.start, i64::MAX) / u128::from(self.step)) as u64,
+            last: self.start.wrapping_add(reach as i64),
             delta: self.step as i64,
         }
     }
 
     /// Its `Int`s, in order.
     pub fn ints(&self) -> Ints {
-        Ints::new(Some(self.walk()))
+        Ints::new(Some(self.walk()), self.step, false)
     }
 
     /// Every `step`th `Int` of it, from its first, or `None` if that step
@@ -280,27 +283,24 @@ impl fmt::Display for RangeFrom {
 #[derive(Clone, Debug)]
 pub struct Ints {
     next: Option<i64>,
-    after: u64,
+    last: i64,
     delta: i64,
+    step: u64,
+    descending: bool,
 }
 
 impl Ints {
-    fn new(walk: Option<Walk>) -> Self {
-        match walk {
-            Some(Walk {
-                first,
-                after,
-                delta,
-            }) => Self {
-                next: Some(first),
-                after,
-                delta,
-            },
-            None => Self {
-                next: None,
-                after: 0,
-                delta: 1,
-            },
+    fn new(walk: Option<Walk>, step: u64, descending: bool) -> Self {
+        let (next, last, delta) = match walk {
+            Some(walk) => (Some(walk.first), walk.last, walk.delta),
+            None => (None, 0, 1),
+        };
+        Self {
+            next,
+            last,
+            delta,
+            step,
+            descending,
         }
     }
 }
@@ -308,24 +308,34 @@ impl Ints {
 impl Iterator for Ints {
     type Item = i64;
 
+    #[inline]
     fn next(&mut self) -> Option<i64> {
         let next = self.next?;
-        if self.after == 0 {
-            self.next = None;
-        } else {
-            self.after -= 1;
-            self.next = Some(next.wrapping_add(self.delta));
-        }
+        self.next = (next != self.last).then(|| next.wrapping_add(self.delta));
         Some(next)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        if self.next.is_none() {
+        let Some(next) = self.next else {
             return (0, Some(0));
-        }
-        let after = usize::try_from(self.after).unwrap_or(usize::MAX);
+        };
+        let (lowest, highest) = if self.descending {
+            (self.last, next)
+        } else {
+            (next, self.last)
+        };
+        let after = steps_between(lowest, highest, self.step);
+        let after = usize::try_from(after).unwrap_or(usize::MAX);
         (after.saturating_add(1), after.checked_add(1))
     }
+}
+
+/// How many steps of `step` fit between `lowest` and `highest`, which isn't
+/// below it.
+fn steps_between(lowest: i64, highest: i64, step: u64) -> u64 {
+    // At most the span from `i64::MIN` to `i64::MAX`, which is `u64::MAX`.
+    let span = highest.wrapping_sub(lowest) as u64;
+    if step == 1 { span } else { span / step }
 }
 
 /// How far `highest` is above `lowest`, which it isn't below.

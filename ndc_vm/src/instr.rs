@@ -240,16 +240,20 @@ pub enum Instr {
     /// Starts counting through the range from the `Int` in `counter` to the
     /// `Int` in the register after it, which it includes if `inclusive`:
     /// `for i in 0..n`, or through the `Range` or `RangeFrom` in `counter`:
-    /// `for i in r`. Afterwards `counter` holds the next value, or `None` if
-    /// there is none, the register after it how many values come after
-    /// that one, a `u64` in an `Int`'s bits, and the one after that what to
-    /// add to get from one value to the next: `1`, or a range's step.
+    /// `for i in r`. Afterwards `counter` holds the first value, or `None`
+    /// if there is none, and the register after it the last. For a `Range`
+    /// or `RangeFrom` the register after that holds what to add to get from
+    /// one value to the next, its step, or minus it for a reversed range.
     ForRange { counter: Reg, inclusive: bool },
-    /// `dst` = the next value of the range [`Instr::ForRange`] started in
-    /// `counter`, or if it has none left, goes `offset` instructions on.
-    /// `dst` is neither of its registers. An offset of [`FAR`] is in the
-    /// chunk's far jumps.
+    /// `dst` = the next value of the range written in the loop that
+    /// [`Instr::ForRange`] started in `counter`, which counts up by one, or
+    /// if it has none left, goes `offset` instructions on. `dst` is neither
+    /// of its registers. An offset of [`FAR`] is in the chunk's far jumps.
     ForRangeNext { counter: Reg, dst: Reg, offset: i16 },
+    /// [`Instr::ForRangeNext`] for a `Range` or `RangeFrom` value, which may
+    /// count in steps or down: it adds what the third of the registers from
+    /// `counter` holds.
+    ForRangeStepNext { counter: Reg, dst: Reg, offset: i16 },
     /// The `len` registers from `base` on = the elements of the value in
     /// `src`, which has to have that many: `(a, b) = pair`.
     Unpack { src: Reg, base: Reg, len: u16 },
@@ -462,6 +466,7 @@ impl Instr {
             Self::IterNext { .. } => "IterNext",
             Self::ForRange { .. } => "ForRange",
             Self::ForRangeNext { .. } => "ForRangeNext",
+            Self::ForRangeStepNext { .. } => "ForRangeStepNext",
             Self::Unpack { .. } => "Unpack",
             Self::Return { .. } => "Return",
             Self::Halt { .. } => "Halt",
@@ -489,7 +494,8 @@ impl Instr {
             | Self::JumpIfNotEqualI { offset, .. }
             | Self::JumpIfNotNotEqualI { offset, .. }
             | Self::IterNext { offset, .. }
-            | Self::ForRangeNext { offset, .. } => Some(i32::from(offset)),
+            | Self::ForRangeNext { offset, .. }
+            | Self::ForRangeStepNext { offset, .. } => Some(i32::from(offset)),
             _ => None,
         }
     }
@@ -570,6 +576,11 @@ impl Instr {
             }
             Self::IterNext { iter, dst, .. } => Self::IterNext { iter, dst, offset },
             Self::ForRangeNext { counter, dst, .. } => Self::ForRangeNext {
+                counter,
+                dst,
+                offset,
+            },
+            Self::ForRangeStepNext { counter, dst, .. } => Self::ForRangeStepNext {
                 counter,
                 dst,
                 offset,
@@ -708,6 +719,11 @@ impl fmt::Display for Instr {
                 write!(f, "{counter}{inclusive}")
             }
             Self::ForRangeNext {
+                counter,
+                dst,
+                offset,
+            }
+            | Self::ForRangeStepNext {
                 counter,
                 dst,
                 offset,

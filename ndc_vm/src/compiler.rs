@@ -2150,10 +2150,9 @@ impl Compiler {
             ForIteration::Iteration { l_value, sequence } => {
                 let sequence_span = sequence.span;
                 let next = match &sequence.expression {
-                    // A range written in the loop is counted through in three
-                    // registers, its next value, how many come after it and
-                    // the step: nothing else can hold it, so nothing sees
-                    // that it isn't a range.
+                    // A range written in the loop is counted through in two
+                    // registers, its next value and its last: nothing else
+                    // can hold it, so nothing sees that it isn't a range.
                     Expression::RangeExclusive {
                         start: Some(first),
                         end: Some(after),
@@ -2166,10 +2165,9 @@ impl Compiler {
                             matches!(sequence.expression, Expression::RangeInclusive { .. });
                         let counter = self.alloc_temp(sequence_span)?;
                         let last = self.alloc_temp(sequence_span)?;
-                        let step = self.alloc_temp(sequence_span)?;
                         self.compile_expr((**first).clone(), Dest::Reg(counter))?;
                         self.compile_expr((**after).clone(), Dest::Reg(last))?;
-                        self.next_temp = step.index() + 1;
+                        self.next_temp = last.index() + 1;
                         self.emit(Instr::ForRange { counter, inclusive }, sequence_span);
                         IterNextKind::Range(counter)
                     }
@@ -2180,10 +2178,9 @@ impl Compiler {
                     } => {
                         let counter = self.alloc_temp(sequence_span)?;
                         let last = self.alloc_temp(sequence_span)?;
-                        let step = self.alloc_temp(sequence_span)?;
                         self.compile_expr((**first).clone(), Dest::Reg(counter))?;
                         self.load_constant(Value::Int(i64::MAX), Dest::Reg(last), sequence_span)?;
-                        self.next_temp = step.index() + 1;
+                        self.next_temp = last.index() + 1;
                         self.emit(
                             Instr::ForRange {
                                 counter,
@@ -2193,7 +2190,8 @@ impl Compiler {
                         );
                         IterNextKind::Range(counter)
                     }
-                    // So does any other range: a range is a value, which
+                    // So does any other range, in three registers, as it may
+                    // count in steps or down: a range is a value, which
                     // iterating over doesn't change.
                     _ if matches!(
                         self.analysis.expr_types.get(&sequence.id),
@@ -2212,7 +2210,7 @@ impl Compiler {
                             },
                             sequence_span,
                         );
-                        IterNextKind::Range(counter)
+                        IterNextKind::Steps(counter)
                     }
                     _ => {
                         // The iterator takes the sequence's temporary, or one
@@ -2984,6 +2982,8 @@ impl CompileError {
 enum IterNextKind {
     Iterator(Reg),
     Range(Reg),
+    /// A range value, which may count in steps or down.
+    Steps(Reg),
 }
 
 impl IterNextKind {
@@ -2997,6 +2997,11 @@ impl IterNextKind {
                 offset: 0,
             },
             Self::Range(counter) => Instr::ForRangeNext {
+                counter,
+                dst,
+                offset: 0,
+            },
+            Self::Steps(counter) => Instr::ForRangeStepNext {
                 counter,
                 dst,
                 offset: 0,

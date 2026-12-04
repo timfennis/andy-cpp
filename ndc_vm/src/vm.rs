@@ -947,22 +947,34 @@ impl Vm {
                         counter,
                         dst,
                         offset,
+                    } => match (&regs[counter.index()], &regs[counter.index() + 1]) {
+                        (&Value::Int(next), &Value::Int(last)) if next <= last => {
+                            regs[dst.index()] = Value::Int(next);
+                            regs[counter.index()] = match next.checked_add(1) {
+                                Some(after) => Value::Int(after),
+                                None => Value::None,
+                            };
+                        }
+                        _ => ip = short_jump(ip, offset, far_jumps),
+                    },
+                    Instr::ForRangeStepNext {
+                        counter,
+                        dst,
+                        offset,
                     } => {
                         let counter = counter.index();
-                        if let Value::Int(next) = regs[counter] {
-                            regs[dst.index()] = Value::Int(next);
-                            let (&Value::Int(after), &Value::Int(delta)) =
-                                (&regs[counter + 1], &regs[counter + 2])
-                            else {
-                                unreachable!("ForRange counts in Ints");
+                        // One bounds check for the three registers.
+                        let [next, last, delta] =
+                            <&[Value; 3]>::try_from(&regs[counter..counter + 3])
+                                .expect("a slice of three registers");
+                        if let &Value::Int(next) = next {
+                            let after = match (last, delta) {
+                                (&Value::Int(last), _) if next == last => Value::None,
+                                (_, &Value::Int(delta)) => Value::Int(next.wrapping_add(delta)),
+                                _ => unreachable!("ForRange counts in Ints"),
                             };
-                            if after == 0 {
-                                regs[counter] = Value::None;
-                            } else {
-                                // `after` is a `u64` in an `Int`'s bits.
-                                regs[counter + 1] = Value::Int(after.wrapping_sub(1));
-                                regs[counter] = Value::Int(next.wrapping_add(delta));
-                            }
+                            regs[dst.index()] = Value::Int(next);
+                            regs[counter] = after;
                         } else {
                             ip = short_jump(ip, offset, far_jumps);
                         }
@@ -1395,35 +1407,52 @@ fn read_and_write(regs: &mut [Value; WINDOW], read: usize, write: usize) -> (&Va
     }
 }
 
-/// Starts [`Instr::ForRange`]: turns the range in register `counter`, a
-/// `Range` or `RangeFrom`, or the range from the `Int` there to the `Int`
-/// in the one after it, which includes that end if `inclusive`, into its
-/// first value, or `None` if it has none, how many come after it, and what
-/// to add to get from one to the next. It runs once per loop, so it stays
-/// out of the dispatch loop's code.
+/// Starts [`Instr::ForRange`]: turns the range from the `Int` in register
+/// `counter` to the `Int` in the one after it, which includes that end if
+/// `inclusive`, into its first value, or `None` if it has none, and its
+/// last, or the `Range` or `RangeFrom` in `counter` into those and what to
+/// add to get from one value to the next, in the register after them. It
+/// runs once per loop, so it stays out of the dispatch loop's code.
 #[inline(never)]
 fn start_range(regs: &mut [Value; WINDOW], counter: usize, inclusive: bool) {
-    let walk = if let Value::Object(object) = &regs[counter] {
-        match object.as_ref() {
+    if let Value::Int(start) = regs[counter] {
+        let Value::Int(end) = regs[counter + 1] else {
+            unreachable!("the bounds of a range are Ints");
+        };
+        let last = if inclusive {
+            Some(end)
+        } else {
+            end.checked_sub(1)
+        };
+        // `ForRangeNext` reads the last value only while the next is an
+        // `Int`.
+        regs[counter] = match last {
+            Some(last) if start <= last => {
+                regs[counter + 1] = Value::Int(last);
+                Value::Int(start)
+            }
+            _ => Value::None,
+        };
+        return;
+    }
+    let [next, last, delta] = <&mut [Value; 3]>::try_from(&mut regs[counter..counter + 3])
+        .expect("a slice of three registers");
+    let walk = match &*next {
+        Value::Object(object) => match object.as_ref() {
             Object::Range(range) => range.walk(),
             Object::RangeFrom(range) => Some(range.walk()),
             _ => unreachable!("ForRange counts over a range"),
+        },
+        _ => unreachable!("ForRange counts over a range"),
+    };
+    match walk {
+        Some(walk) => {
+            *next = Value::Int(walk.first);
+            *last = Value::Int(walk.last);
+            *delta = Value::Int(walk.delta);
         }
-    } else {
-        let (&Value::Int(start), &Value::Int(end)) = (&regs[counter], &regs[counter + 1]) else {
-            unreachable!("the bounds of a range are Ints");
-        };
-        Range::new(start, end, inclusive).walk()
-    };
-    (regs[counter], regs[counter + 1], regs[counter + 2]) = match walk {
-        // The count after the first is a `u64`, kept in an `Int`'s bits.
-        Some(walk) => (
-            Value::Int(walk.first),
-            Value::Int(walk.after as i64),
-            Value::Int(walk.delta),
-        ),
-        None => (Value::None, Value::None, Value::None),
-    };
+        None => *next = Value::None,
+    }
 }
 
 /// Whether `value` is a list or tuple, which `IterNext` iterates over in

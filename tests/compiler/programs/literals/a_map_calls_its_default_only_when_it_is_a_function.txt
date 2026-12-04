@@ -1,4 +1,4 @@
-== <script> (registers: 8, globals: 1) ==
+== <script> (registers: 7, globals: 1) ==
 0000  LoadK r2, k0                         <fn #1 <lambda>>
 0001  MakeMap r2, r2, 0, default fn
 0002  LoadK r3, k1                         <fn #2 <lambda>>
@@ -7,9 +7,9 @@
 0005  LoadK r4, k3                         3
 0006  ForRange r3
 0007  ForRangeNext r3, r0, +4              -> 0012
-0008  Copy r6, r0
-0009  LoadK r7, k4                         1
-0010  MapInsert r2, r6, r7
+0008  Copy r5, r0
+0009  LoadK r6, k4                         1
+0010  MapInsert r2, r5, r6
 0011  Jump -5                              -> 0007
 0012  LoadK r2, k5                         0
 0013  MakeMap r2, r2, 0, default
