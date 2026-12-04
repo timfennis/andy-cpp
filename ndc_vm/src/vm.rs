@@ -35,6 +35,7 @@ use crate::memo::{MemoCache, MemoKey};
 use crate::native_op::{NativeOp, list_element, list_index_error, list_set};
 use crate::value::{
     ClosureFunction, CompiledFunction, Function, MapDefault, NativeFunc, NativeFunction, Range,
+    RangeFrom,
 };
 use crate::{Lazy, Natives, Object, Value};
 use ndc_analysis::CaptureSource;
@@ -946,16 +947,26 @@ impl Vm {
                         counter,
                         dst,
                         offset,
-                    } => match (&regs[counter.index()], &regs[counter.index() + 1]) {
-                        (&Value::Int(next), &Value::Int(last)) if next <= last => {
+                    } => {
+                        let counter = counter.index();
+                        if let Value::Int(next) = regs[counter] {
                             regs[dst.index()] = Value::Int(next);
-                            regs[counter.index()] = match next.checked_add(1) {
-                                Some(after) => Value::Int(after),
-                                None => Value::None,
+                            let (&Value::Int(after), &Value::Int(delta)) =
+                                (&regs[counter + 1], &regs[counter + 2])
+                            else {
+                                unreachable!("ForRange counts in Ints");
                             };
+                            if after == 0 {
+                                regs[counter] = Value::None;
+                            } else {
+                                // `after` is a `u64` in an `Int`'s bits.
+                                regs[counter + 1] = Value::Int(after.wrapping_sub(1));
+                                regs[counter] = Value::Int(next.wrapping_add(delta));
+                            }
+                        } else {
+                            ip = short_jump(ip, offset, far_jumps);
                         }
-                        _ => ip = short_jump(ip, offset, far_jumps),
-                    },
+                    }
                     Instr::Unpack { src, base, len } => {
                         let (src, base) = (src.index(), base.index());
                         let end = base + usize::from(len);
@@ -1387,33 +1398,31 @@ fn read_and_write(regs: &mut [Value; WINDOW], read: usize, write: usize) -> (&Va
 /// Starts [`Instr::ForRange`]: turns the range in register `counter`, a
 /// `Range` or `RangeFrom`, or the range from the `Int` there to the `Int`
 /// in the one after it, which includes that end if `inclusive`, into its
-/// first value, or `None` if it has none, and its last. It runs once per
-/// loop, so it stays out of the dispatch loop's code.
+/// first value, or `None` if it has none, how many come after it, and what
+/// to add to get from one to the next. It runs once per loop, so it stays
+/// out of the dispatch loop's code.
 #[inline(never)]
 fn start_range(regs: &mut [Value; WINDOW], counter: usize, inclusive: bool) {
-    if let Value::Object(object) = &regs[counter] {
-        let bounds = match object.as_ref() {
-            Object::Range(range) => range.bounds(),
-            Object::RangeFrom(start) => Some((*start, i64::MAX)),
+    let walk = if let Value::Object(object) = &regs[counter] {
+        match object.as_ref() {
+            Object::Range(range) => range.walk(),
+            Object::RangeFrom(range) => Some(range.walk()),
             _ => unreachable!("ForRange counts over a range"),
-        };
-        (regs[counter], regs[counter + 1]) = match bounds {
-            Some((first, last)) => (Value::Int(first), Value::Int(last)),
-            None => (Value::None, Value::None),
-        };
-        return;
-    }
-    let (&Value::Int(start), &Value::Int(end)) = (&regs[counter], &regs[counter + 1]) else {
-        unreachable!("the bounds of a range are Ints");
-    };
-    let last = if inclusive {
-        Some(end)
+        }
     } else {
-        end.checked_sub(1)
+        let (&Value::Int(start), &Value::Int(end)) = (&regs[counter], &regs[counter + 1]) else {
+            unreachable!("the bounds of a range are Ints");
+        };
+        Range::new(start, end, inclusive).walk()
     };
-    (regs[counter], regs[counter + 1]) = match last {
-        Some(last) => (Value::Int(start), Value::Int(last)),
-        None => (Value::None, Value::Int(end)),
+    (regs[counter], regs[counter + 1], regs[counter + 2]) = match walk {
+        // The count after the first is a `u64`, kept in an `Int`'s bits.
+        Some(walk) => (
+            Value::Int(walk.first),
+            Value::Int(walk.after as i64),
+            Value::Int(walk.delta),
+        ),
+        None => (Value::None, Value::None, Value::None),
     };
 }
 
@@ -1509,7 +1518,7 @@ fn make_range(start: &Value, end: Option<&Value>, inclusive: bool) -> Value {
     };
     match end {
         Some(&Value::Int(end)) => Value::range(Range::new(start, end, inclusive)),
-        None => Value::range_from(start),
+        None => Value::range_from(RangeFrom::new(start)),
         Some(_) => unreachable!("the bounds of a range are Ints"),
     }
 }

@@ -1,0 +1,3 @@
+// The steps of a range without an end multiply, up to what a range can take.
+// expect-error: a step of 4611686018427387904 times 8 is more than a range can take
+print((0..).step_by(4611686018427387904).step_by(8));

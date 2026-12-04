@@ -16,3 +16,11 @@ print(my_list[-3..-1]);  // [80,90]
 A range whose start lands after its end (for example `my_list[6..3]`) is out of
 bounds and raises an error rather than returning a reversed or empty slice. This
 holds for lists, strings, tuples and deques alike.
+
+A range with a step, or a reversed one, picks the elements at its numbers, in its order:
+
+```ndc
+print("Hello world"[(0..11).step_by(2)]);  // Hlowrd
+print("hello"[reversed(0..5)]);            // olleh
+print([1, 2, 3, 4, 5, 6][(1..).step_by(2)]);  // [2,4,6]
+```

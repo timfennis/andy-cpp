@@ -1,5 +1,5 @@
 use crate::lazy::LazyCursor;
-use crate::value::VmString;
+use crate::value::{Ints, VmString};
 use crate::{Object, OrdValue, Value};
 use std::cell::RefCell;
 use std::cmp::Reverse;
@@ -24,7 +24,7 @@ pub enum ValueIter {
     Map(MapIter),
     Heap(HeapIter),
     /// The `Int`s of a range, counted without an iterator object.
-    Ints(std::ops::RangeInclusive<i64>),
+    Ints(Ints),
     /// What the steps of a lazy sequence that call no functions make, as
     /// `xs.enumerate()`.
     Steps(Box<LazyCursor>),
@@ -71,11 +71,8 @@ impl ValueIter {
             Object::Map { .. } => Self::Map(MapIter::new(Rc::clone(object))),
             Object::MinHeap(heap) => Self::Heap(HeapIter::new_min(heap)),
             Object::MaxHeap(heap) => Self::Heap(HeapIter::new_max(heap)),
-            #[expect(clippy::reversed_empty_ranges, reason = "an empty range gives no Ints")]
-            Object::Range(range) => {
-                Self::Ints(range.bounds().map_or(1..=0, |(first, last)| first..=last))
-            }
-            Object::RangeFrom(start) => Self::Ints(*start..=i64::MAX),
+            Object::Range(range) => Self::Ints(range.ints()),
+            Object::RangeFrom(range) => Self::Ints(range.ints()),
             Object::Lazy(lazy) if !lazy.calls_functions() => Self::Steps(Box::new(lazy.cursor())),
             // A lazy sequence whose steps call functions is read with the
             // VM, which runs them.
@@ -302,6 +299,7 @@ impl StringIter {
 #[cfg(test)]
 mod tests {
     use super::ValueIter;
+    use crate::value::RangeFrom;
     use crate::{Object, Value};
     use std::rc::Rc;
 
@@ -314,7 +312,7 @@ mod tests {
             Value::tuple(vec![Value::Int(1), Value::Int(2)]),
             Value::string("ab"),
             Value::Object(Rc::new(Object::map(Default::default(), None))),
-            Value::range_from(3),
+            Value::range_from(RangeFrom::new(3)),
             Value::option(Some(Value::Int(1))),
         ];
         for value in values {

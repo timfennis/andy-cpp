@@ -240,8 +240,10 @@ pub enum Instr {
     /// Starts counting through the range from the `Int` in `counter` to the
     /// `Int` in the register after it, which it includes if `inclusive`:
     /// `for i in 0..n`, or through the `Range` or `RangeFrom` in `counter`:
-    /// `for i in r`. Afterwards the register after `counter` holds the last
-    /// value, and `counter` the next one, or `None` if there is none.
+    /// `for i in r`. Afterwards `counter` holds the next value, or `None` if
+    /// there is none, the register after it how many values come after
+    /// that one, a `u64` in an `Int`'s bits, and the one after that what to
+    /// add to get from one value to the next: `1`, or a range's step.
     ForRange { counter: Reg, inclusive: bool },
     /// `dst` = the next value of the range [`Instr::ForRange`] started in
     /// `counter`, or if it has none left, goes `offset` instructions on.

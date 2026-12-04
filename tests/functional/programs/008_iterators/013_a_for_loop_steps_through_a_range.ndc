@@ -1,0 +1,34 @@
+// A `for` loop counts through a stepped or reversed range, in a function,
+// where its variables are registers, as at the top level, and stops at the
+// largest and smallest Int without going past them.
+// expect-output: 0 3 6 9 | 9 6 3 0 | 4 3 2 1 0
+// expect-output: 9223372036854775806 9223372036854775807 | -9223372036854775807 -9223372036854775808
+// expect-output: [(0,0),(0,2),(2,0),(2,2),(4,0),(4,2)]
+
+fn count(r: Range) -> String {
+    let out = [];
+    for i in r {
+        out.push(string(i));
+    }
+    out.join(" ")
+}
+
+print(count((0..10).step_by(3)), "|", count(reversed((0..10).step_by(3))), "|", count(reversed(0..=4)));
+
+let max = 9223372036854775807;
+let min = -9223372036854775807 - 1;
+let top = [];
+for i in max - 1..=max {
+    top.push(string(i));
+}
+let bottom = [];
+for i in reversed(min..=min + 1) {
+    bottom.push(string(i));
+}
+print(top.join(" "), "|", bottom.join(" "));
+
+let pairs = [];
+for x in (0..5).step_by(2), y in (0..3).step_by(2) {
+    pairs.push((x, y));
+}
+print(pairs);

@@ -1,17 +1,37 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-/// A range of `Int`s with an end, as it was written: `start..end` or
-/// `start..=end`. It's a value: iterating over it, slicing with it or
+/// A range of `Int`s with an end: `start..end` or `start..=end`, which
+/// counts up by one, or one that `step_by` and `reversed` made from such a
+/// range: `(0..10).step_by(3)` gives 0, 3, 6 and 9, and `reversed(0..4)`
+/// gives 3, 2, 1 and 0. It's a value: iterating over it, slicing with it or
 /// asking what's in it never changes it.
 ///
-/// Two ranges are equal when they give the same `Int`s, so `1..=3` is
-/// `1..4`, and every empty range is every other one.
+/// Two ranges are equal when they give the same `Int`s in the same order,
+/// so `1..=3` is `1..4`, and every empty range is every other one.
 #[derive(Clone, Copy, Debug)]
 pub struct Range {
-    pub start: i64,
-    pub end: i64,
-    pub inclusive: bool,
+    start: i64,
+    end: i64,
+    inclusive: bool,
+    /// How far apart its `Int`s are, at least 1. A range with a step of
+    /// more than 1 that gives any `Int`s starts and ends, inclusive, at its
+    /// lowest and highest, so it counts from either end: `(0..10).step_by(3)`
+    /// is `0..=9` with a step of 3.
+    step: u64,
+    /// Whether it counts down, from its highest `Int` to its lowest.
+    descending: bool,
+}
+
+/// Where counting through a range starts, and how: its first `Int`, how
+/// many come after it, and what to add to get from one to the next. The
+/// sum may wrap around, but only after the last `Int`, as `after` stops the
+/// counting first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Walk {
+    pub first: i64,
+    pub after: u64,
+    pub delta: i64,
 }
 
 impl Range {
@@ -20,25 +40,46 @@ impl Range {
             start,
             end,
             inclusive,
+            step: 1,
+            descending: false,
         }
     }
 
-    /// The first and the last `Int` of the range, or `None` if it has none:
-    /// `Some((1, 3))` for `1..4`.
+    pub fn start(&self) -> i64 {
+        self.start
+    }
+
+    pub fn end(&self) -> i64 {
+        self.end
+    }
+
+    pub fn inclusive(&self) -> bool {
+        self.inclusive
+    }
+
+    /// Whether it counts up by one, as `a..b` and `a..=b` do, which makes
+    /// it a slice when it indexes a list or string, rather than the
+    /// positions of the elements to pick.
+    pub fn is_plain(&self) -> bool {
+        self.step == 1 && !self.descending
+    }
+
+    /// The lowest and the highest `Int` of the range, or `None` if it has
+    /// none: `Some((1, 3))` for `1..4`, and for `reversed(1..4)`.
     pub fn bounds(&self) -> Option<(i64, i64)> {
-        let last = if self.inclusive {
+        let highest = if self.inclusive {
             self.end
         } else {
             self.end.checked_sub(1)?
         };
-        (self.start <= last).then_some((self.start, last))
+        (self.start <= highest).then_some((self.start, highest))
     }
 
     /// How many `Int`s the range gives. `i64::MIN..=i64::MAX` gives 2^64,
     /// one more than a `u64` holds, so this is a `u128`.
     pub fn len(&self) -> u128 {
-        self.bounds().map_or(0, |(first, last)| {
-            (i128::from(last) - i128::from(first) + 1) as u128
+        self.bounds().map_or(0, |(lowest, highest)| {
+            span(lowest, highest) / u128::from(self.step) + 1
         })
     }
 
@@ -47,14 +88,95 @@ impl Range {
     }
 
     pub fn contains(&self, n: i64) -> bool {
-        self.bounds()
-            .is_some_and(|(first, last)| first <= n && n <= last)
+        self.bounds().is_some_and(|(lowest, highest)| {
+            lowest <= n && n <= highest && span(lowest, n).is_multiple_of(u128::from(self.step))
+        })
+    }
+
+    /// How to count through the range, or `None` if it has no `Int`s.
+    pub fn walk(&self) -> Option<Walk> {
+        let (lowest, highest) = self.bounds()?;
+        // At most the span from `i64::MIN` to `i64::MAX`, which is
+        // `u64::MAX`.
+        let after = (span(lowest, highest) / u128::from(self.step)) as u64;
+        // The step may be more than `i64::MAX`; adding it as an `i64` that
+        // wraps around adds it all the same.
+        let step = self.step as i64;
+        Some(if self.descending {
+            Walk {
+                first: highest,
+                after,
+                delta: step.wrapping_neg(),
+            }
+        } else {
+            Walk {
+                first: lowest,
+                after,
+                delta: step,
+            }
+        })
+    }
+
+    /// Its `Int`s, in order.
+    pub fn ints(&self) -> Ints {
+        Ints::new(self.walk())
+    }
+
+    /// Every `step`th `Int` of the range, from its first: `(0..10).step_by(3)`
+    /// gives 0, 3, 6 and 9. `step` is at least 1.
+    pub fn step_by(&self, step: u64) -> Self {
+        assert!(step > 0, "internal error: a range's step is at least 1");
+        let combined = u128::from(self.step) * u128::from(step);
+        let Some((lowest, highest)) = self.bounds() else {
+            return Self {
+                step: u64::try_from(combined).unwrap_or(u64::MAX),
+                ..*self
+            };
+        };
+        // How far the last `Int` it gives is from the first.
+        let reach = span(lowest, highest) / combined * combined;
+        if reach == 0 {
+            let first = if self.descending { highest } else { lowest };
+            return Self::new(first, first, true);
+        }
+        // `reach` is at most the span of the range, so the step fits.
+        let step = combined as u64;
+        let (start, end) = if self.descending {
+            ((i128::from(highest) - reach as i128) as i64, highest)
+        } else {
+            (lowest, (i128::from(lowest) + reach as i128) as i64)
+        };
+        Self {
+            start,
+            end,
+            inclusive: true,
+            step,
+            descending: self.descending,
+        }
+    }
+
+    /// The same `Int`s in the opposite order: `reversed(0..4)` gives 3, 2, 1
+    /// and 0.
+    pub fn reversed(&self) -> Self {
+        Self {
+            descending: !self.descending,
+            ..*self
+        }
+    }
+
+    /// The step and direction, which only tell ranges apart when they have
+    /// more than one `Int`.
+    fn order(&self) -> Option<(u64, bool)> {
+        match self.bounds() {
+            Some((lowest, highest)) if lowest < highest => Some((self.step, self.descending)),
+            _ => None,
+        }
     }
 }
 
 impl PartialEq for Range {
     fn eq(&self, other: &Self) -> bool {
-        self.bounds() == other.bounds()
+        self.bounds() == other.bounds() && self.order() == other.order()
     }
 }
 
@@ -63,19 +185,161 @@ impl Eq for Range {}
 impl Hash for Range {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.bounds().hash(state);
+        self.order().hash(state);
     }
 }
 
+/// Written as the code that makes it: `0..10`, `(0..=9).step_by(3)` or
+/// `reversed(0..10)`.
 impl fmt::Display for Range {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let operator = if self.inclusive { "..=" } else { ".." };
-        write!(f, "{}{operator}{}", self.start, self.end)
+        let range = format!("{}{operator}{}", self.start, self.end);
+        let stepped = if self.step == 1 {
+            range
+        } else {
+            format!("({range}).step_by({})", self.step)
+        };
+        if self.descending {
+            write!(f, "reversed({stepped})")
+        } else {
+            write!(f, "{stepped}")
+        }
     }
+}
+
+/// A range without an end: `start..`, the `Int`s from `start` up to the
+/// largest, or every `step`th of them, which `step_by` makes:
+/// `(0..).step_by(5)` gives 0, 5, 10 and so on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RangeFrom {
+    start: i64,
+    /// At least 1.
+    step: u64,
+}
+
+impl RangeFrom {
+    pub fn new(start: i64) -> Self {
+        Self { start, step: 1 }
+    }
+
+    pub fn start(&self) -> i64 {
+        self.start
+    }
+
+    /// Whether it counts up by one, as `a..` does, which makes it a slice
+    /// when it indexes a list or string.
+    pub fn is_plain(&self) -> bool {
+        self.step == 1
+    }
+
+    pub fn step(&self) -> u64 {
+        self.step
+    }
+
+    pub fn contains(&self, n: i64) -> bool {
+        self.start <= n && span(self.start, n).is_multiple_of(u128::from(self.step))
+    }
+
+    /// How to count through it, up to the largest `Int`.
+    pub fn walk(&self) -> Walk {
+        Walk {
+            first: self.start,
+            after: (span(self.start, i64::MAX) / u128::from(self.step)) as u64,
+            delta: self.step as i64,
+        }
+    }
+
+    /// Its `Int`s, in order.
+    pub fn ints(&self) -> Ints {
+        Ints::new(Some(self.walk()))
+    }
+
+    /// Every `step`th `Int` of it, from its first, or `None` if that step
+    /// is more than a `u64` holds. `step` is at least 1.
+    pub fn step_by(&self, step: u64) -> Option<Self> {
+        assert!(step > 0, "internal error: a range's step is at least 1");
+        Some(Self {
+            start: self.start,
+            step: self.step.checked_mul(step)?,
+        })
+    }
+}
+
+impl fmt::Display for RangeFrom {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.step == 1 {
+            write!(f, "{}..", self.start)
+        } else {
+            write!(f, "({}..).step_by({})", self.start, self.step)
+        }
+    }
+}
+
+/// The `Int`s of a [`Range`] or [`RangeFrom`], in order.
+#[derive(Clone, Debug)]
+pub struct Ints {
+    next: Option<i64>,
+    after: u64,
+    delta: i64,
+}
+
+impl Ints {
+    fn new(walk: Option<Walk>) -> Self {
+        match walk {
+            Some(Walk {
+                first,
+                after,
+                delta,
+            }) => Self {
+                next: Some(first),
+                after,
+                delta,
+            },
+            None => Self {
+                next: None,
+                after: 0,
+                delta: 1,
+            },
+        }
+    }
+}
+
+impl Iterator for Ints {
+    type Item = i64;
+
+    fn next(&mut self) -> Option<i64> {
+        let next = self.next?;
+        if self.after == 0 {
+            self.next = None;
+        } else {
+            self.after -= 1;
+            self.next = Some(next.wrapping_add(self.delta));
+        }
+        Some(next)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.next.is_none() {
+            return (0, Some(0));
+        }
+        let after = usize::try_from(self.after).unwrap_or(usize::MAX);
+        (after.saturating_add(1), after.checked_add(1))
+    }
+}
+
+/// How far `highest` is above `lowest`, which it isn't below.
+fn span(lowest: i64, highest: i64) -> u128 {
+    (i128::from(highest) - i128::from(lowest)) as u128
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Range;
+    use super::{Range, RangeFrom};
+
+    fn ints(range: Range) -> Vec<i64> {
+        range.ints().collect()
+    }
 
     #[test]
     fn ranges_that_give_the_same_ints_are_equal() {
@@ -83,6 +347,17 @@ mod tests {
         assert_eq!(Range::new(5, 3, false), Range::new(0, 0, false));
         assert_eq!(Range::new(2, 2, false), Range::new(9, 1, true));
         assert_ne!(Range::new(1, 3, false), Range::new(1, 3, true));
+        assert_eq!(
+            Range::new(0, 20, false).step_by(2).step_by(3),
+            Range::new(0, 20, false).step_by(6)
+        );
+        assert_eq!(
+            Range::new(0, 10, false).step_by(3),
+            Range::new(0, 9, true).step_by(3)
+        );
+        assert_ne!(Range::new(0, 4, false), Range::new(0, 4, false).reversed());
+        assert_eq!(Range::new(5, 5, true), Range::new(5, 5, true).reversed());
+        assert_eq!(Range::new(0, 3, false).step_by(5), Range::new(0, 0, true));
     }
 
     #[test]
@@ -91,5 +366,61 @@ mod tests {
         assert_eq!(Range::new(i64::MIN, i64::MIN, false).len(), 0);
         assert_eq!(Range::new(i64::MAX, i64::MAX, true).len(), 1);
         assert!(Range::new(i64::MAX, i64::MAX, true).contains(i64::MAX));
+    }
+
+    #[test]
+    fn a_step_skips_ints_from_the_first() {
+        let range = Range::new(0, 11, false);
+        assert_eq!(ints(range.step_by(3)), [0, 3, 6, 9]);
+        assert_eq!(ints(range.step_by(3).reversed()), [9, 6, 3, 0]);
+        assert_eq!(ints(range.reversed().step_by(3)), [10, 7, 4, 1]);
+        assert_eq!(ints(range.reversed().step_by(3).reversed()), [1, 4, 7, 10]);
+        assert_eq!(ints(range.step_by(3).reversed().step_by(2)), [9, 3]);
+        assert_eq!(range.step_by(3).len(), 4);
+        assert!(range.step_by(3).contains(6));
+        assert!(!range.step_by(3).contains(7));
+        assert!(!range.step_by(3).contains(12));
+    }
+
+    #[test]
+    fn a_step_too_large_for_the_range_leaves_its_first_int() {
+        let range = Range::new(i64::MIN, i64::MAX, true);
+        assert_eq!(ints(range.step_by(u64::MAX)), [i64::MIN, i64::MAX]);
+        assert_eq!(ints(range.step_by(u64::MAX).step_by(2)), [i64::MIN]);
+        assert_eq!(
+            ints(range.reversed().step_by(u64::MAX).step_by(2)),
+            [i64::MAX]
+        );
+        assert_eq!(ints(range.step_by(1 << 63)), [i64::MIN, 0]);
+        assert_eq!(ints(range.step_by(1 << 63).reversed()), [0, i64::MIN]);
+    }
+
+    #[test]
+    fn a_range_is_written_as_the_code_that_makes_it() {
+        let range = Range::new(0, 11, false);
+        assert_eq!(range.to_string(), "0..11");
+        assert_eq!(range.step_by(3).to_string(), "(0..=9).step_by(3)");
+        assert_eq!(range.reversed().to_string(), "reversed(0..11)");
+        assert_eq!(
+            range.reversed().step_by(3).to_string(),
+            "reversed((1..=10).step_by(3))"
+        );
+        assert_eq!(RangeFrom::new(2).to_string(), "2..");
+        assert_eq!(
+            RangeFrom::new(2).step_by(5).unwrap().to_string(),
+            "(2..).step_by(5)"
+        );
+    }
+
+    #[test]
+    fn a_range_without_an_end_counts_to_the_largest_int() {
+        let range = RangeFrom::new(i64::MAX - 4).step_by(2).unwrap();
+        assert_eq!(
+            range.ints().collect::<Vec<_>>(),
+            [i64::MAX - 4, i64::MAX - 2, i64::MAX]
+        );
+        assert!(range.contains(i64::MAX - 2));
+        assert!(!range.contains(i64::MAX - 1));
+        assert_eq!(RangeFrom::new(0).step_by(1 << 63).unwrap().step_by(2), None);
     }
 }
