@@ -14,13 +14,19 @@ pub struct Range {
     start: i64,
     end: i64,
     inclusive: bool,
-    /// How far apart its `Int`s are, at least 1. A range with a step of
-    /// more than 1 that gives any `Int`s starts and ends, inclusive, at its
-    /// lowest and highest, so it counts from either end: `(0..10).step_by(3)`
-    /// is `0..=9` with a step of 3.
+    /// How far apart its `Int`s are, at least 1. Counting up, they start at
+    /// `start`, and counting down at the highest `Int` from `start` to
+    /// `end`, so `step_by` keeps both ends: `(0..10).step_by(3)` gives 0,
+    /// 3, 6 and 9.
     step: u64,
-    /// Whether it counts down, from its highest `Int` to its lowest.
+    /// Whether it counts down.
     descending: bool,
+    /// Whether `start` and `end` are the ends the code wrote, which `[]`
+    /// counts from the end of what it slices when they're negative.
+    /// Reversing a range with a step of more than 1 moves the end it then
+    /// counts from to the last `Int` it reached: `reversed((0..10).step_by(3))`
+    /// counts down from 9.
+    written: bool,
 }
 
 /// How to count through a range: from its first `Int` to its last, adding
@@ -42,6 +48,7 @@ impl Range {
             inclusive,
             step: 1,
             descending: false,
+            written: true,
         }
     }
 
@@ -57,16 +64,25 @@ impl Range {
         self.inclusive
     }
 
-    /// Whether it counts up by one, as `a..b` and `a..=b` do, which makes
-    /// it a slice when it indexes a list or string, rather than the
-    /// positions of the elements to pick.
+    pub fn step(&self) -> u64 {
+        self.step
+    }
+
+    /// Whether it counts up by one, as `a..b` and `a..=b` do.
     pub fn is_plain(&self) -> bool {
         self.step == 1 && !self.descending
     }
 
-    /// The lowest and the highest `Int` of the range, or `None` if it has
-    /// none: `Some((1, 3))` for `1..4`, and for `reversed(1..4)`.
-    pub fn bounds(&self) -> Option<(i64, i64)> {
+    /// Whether it can slice a list or string: it counts up, from the ends
+    /// the code wrote. A reversed range can't; reversing the slice does
+    /// that.
+    pub fn slices(&self) -> bool {
+        !self.descending && self.written
+    }
+
+    /// The `Int`s from `start` to `end`, before the step: their lowest and
+    /// highest, or `None` if there are none.
+    fn span_ends(&self) -> Option<(i64, i64)> {
         let highest = if self.inclusive {
             self.end
         } else {
@@ -75,16 +91,33 @@ impl Range {
         (self.start <= highest).then_some((self.start, highest))
     }
 
+    /// The lowest and the highest `Int` of the range, or `None` if it has
+    /// none: `Some((1, 3))` for `1..4`, for `reversed(1..4)`, and for
+    /// `(1..5).step_by(2)`.
+    pub fn bounds(&self) -> Option<(i64, i64)> {
+        let (lowest, highest) = self.span_ends()?;
+        if self.step == 1 {
+            return Some((lowest, highest));
+        }
+        // How far the last `Int` it reaches is from the one it starts at.
+        let reach = (steps_between(lowest, highest, self.step) * self.step) as i64;
+        Some(if self.descending {
+            (highest.wrapping_sub(reach), highest)
+        } else {
+            (lowest, lowest.wrapping_add(reach))
+        })
+    }
+
     /// How many `Int`s the range gives. `i64::MIN..=i64::MAX` gives 2^64,
     /// one more than a `u64` holds, so this is a `u128`.
     pub fn len(&self) -> u128 {
-        self.bounds().map_or(0, |(lowest, highest)| {
-            span(lowest, highest) / u128::from(self.step) + 1
+        self.span_ends().map_or(0, |(lowest, highest)| {
+            u128::from(steps_between(lowest, highest, self.step)) + 1
         })
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bounds().is_none()
+        self.span_ends().is_none()
     }
 
     pub fn contains(&self, n: i64) -> bool {
@@ -93,9 +126,7 @@ impl Range {
         })
     }
 
-    /// How to count through the range, or `None` if it has no `Int`s. A
-    /// range with a step of more than 1 ends on its lowest and highest, so
-    /// counting either way lands on the other.
+    /// How to count through the range, or `None` if it has no `Int`s.
     pub fn walk(&self) -> Option<Walk> {
         let (lowest, highest) = self.bounds()?;
         let step = self.step as i64;
@@ -124,40 +155,42 @@ impl Range {
     pub fn step_by(&self, step: u64) -> Self {
         assert!(step > 0, "internal error: a range's step is at least 1");
         let combined = u128::from(self.step) * u128::from(step);
-        let Some((lowest, highest)) = self.bounds() else {
-            return Self {
-                step: u64::try_from(combined).unwrap_or(u64::MAX),
+        match (u64::try_from(combined), self.span_ends()) {
+            // It counts from the same `Int`, so its ends stay.
+            (Ok(step), _) => Self { step, ..*self },
+            (Err(_), None) => Self {
+                step: u64::MAX,
                 ..*self
-            };
-        };
-        // How far the last `Int` it gives is from the first.
-        let reach = span(lowest, highest) / combined * combined;
-        if reach == 0 {
-            let first = if self.descending { highest } else { lowest };
-            return Self::new(first, first, true);
-        }
-        // `reach` is at most the span of the range, so the step fits.
-        let step = combined as u64;
-        let (start, end) = if self.descending {
-            ((i128::from(highest) - reach as i128) as i64, highest)
-        } else {
-            (lowest, (i128::from(lowest) + reach as i128) as i64)
-        };
-        Self {
-            start,
-            end,
-            inclusive: true,
-            step,
-            descending: self.descending,
+            },
+            // A step that doesn't fit in a `u64` is more than the span of
+            // any range, which leaves only the first `Int`.
+            (Err(_), Some((lowest, highest))) => {
+                let first = if self.descending { highest } else { lowest };
+                Self {
+                    written: self.written && !self.descending,
+                    ..Self::new(first, first, true)
+                }
+            }
         }
     }
 
     /// The same `Int`s in the opposite order: `reversed(0..4)` gives 3, 2, 1
     /// and 0.
     pub fn reversed(&self) -> Self {
-        Self {
+        let flipped = Self {
             descending: !self.descending,
             ..*self
+        };
+        match self.bounds() {
+            // It starts counting from where this one stops.
+            Some((lowest, highest)) if self.step > 1 => Self {
+                start: lowest,
+                end: highest,
+                inclusive: true,
+                written: false,
+                ..flipped
+            },
+            _ => flipped,
         }
     }
 
@@ -186,21 +219,36 @@ impl Hash for Range {
     }
 }
 
-/// Written as the code that makes it: `0..10`, `(0..=9).step_by(3)` or
+/// Written as the code that makes it: `0..10`, `(0..10).step_by(3)` or
 /// `reversed(0..10)`.
 impl fmt::Display for Range {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.descending {
+            // Counting up from its lowest `Int` gives the same ones.
+            let ascending = match self.bounds() {
+                Some((lowest, highest)) if self.step > 1 => Self {
+                    start: lowest,
+                    end: highest,
+                    inclusive: true,
+                    ..*self
+                },
+                _ => *self,
+            };
+            return write!(
+                f,
+                "reversed({})",
+                Self {
+                    descending: false,
+                    ..ascending
+                }
+            );
+        }
         let operator = if self.inclusive { "..=" } else { ".." };
         let range = format!("{}{operator}{}", self.start, self.end);
-        let stepped = if self.step == 1 {
-            range
+        if self.step == 1 {
+            write!(f, "{range}")
         } else {
-            format!("({range}).step_by({})", self.step)
-        };
-        if self.descending {
-            write!(f, "reversed({stepped})")
-        } else {
-            write!(f, "{stepped}")
+            write!(f, "({range}).step_by({})", self.step)
         }
     }
 }
@@ -368,6 +416,10 @@ mod tests {
         assert_ne!(Range::new(0, 4, false), Range::new(0, 4, false).reversed());
         assert_eq!(Range::new(5, 5, true), Range::new(5, 5, true).reversed());
         assert_eq!(Range::new(0, 3, false).step_by(5), Range::new(0, 0, true));
+        assert_eq!(
+            Range::new(0, 11, false).step_by(3).reversed().reversed(),
+            Range::new(0, 11, false).step_by(3)
+        );
     }
 
     #[test]
@@ -409,7 +461,11 @@ mod tests {
     fn a_range_is_written_as_the_code_that_makes_it() {
         let range = Range::new(0, 11, false);
         assert_eq!(range.to_string(), "0..11");
-        assert_eq!(range.step_by(3).to_string(), "(0..=9).step_by(3)");
+        assert_eq!(range.step_by(3).to_string(), "(0..11).step_by(3)");
+        assert_eq!(
+            range.step_by(3).reversed().to_string(),
+            "reversed((0..=9).step_by(3))"
+        );
         assert_eq!(range.reversed().to_string(), "reversed(0..11)");
         assert_eq!(
             range.reversed().step_by(3).to_string(),
@@ -420,6 +476,24 @@ mod tests {
             RangeFrom::new(2).step_by(5).unwrap().to_string(),
             "(2..).step_by(5)"
         );
+    }
+
+    #[test]
+    fn only_a_range_that_counts_up_from_its_written_ends_slices() {
+        let range = Range::new(0, -1, false);
+        assert!(range.slices());
+        assert!(range.step_by(2).slices());
+        assert!(!range.reversed().slices());
+        assert!(range.reversed().reversed().slices());
+        assert!(
+            !Range::new(0, 11, false)
+                .step_by(3)
+                .reversed()
+                .reversed()
+                .slices()
+        );
+        assert_eq!(range.step_by(2).start(), 0);
+        assert_eq!(range.step_by(2).end(), -1);
     }
 
     #[test]

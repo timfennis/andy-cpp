@@ -6,7 +6,7 @@
 // expect-output: [10,7,4,1] [9,6,3,0] [1,4,7,10]
 // expect-output: [3,2,1,0] [] [] 0
 // expect-output: true true true false true
-// expect-output: (0..=9).step_by(3) reversed(0..4) reversed((1..=10).step_by(3)) (5..).step_by(10)
+// expect-output: (0..10).step_by(3) reversed(0..4) reversed((1..=10).step_by(3)) (5..).step_by(10)
 // expect-output: [5,15,25] true false
 // expect-output: [9223372036854775803,9223372036854775805,9223372036854775807]
 // expect-output: [-9223372036854775808,-1,9223372036854775806]

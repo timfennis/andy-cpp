@@ -2,7 +2,7 @@ use crate::exactly;
 use ndc_core::{ANY_INDEX, FunctionRegistry, StaticType};
 use ndc_vm::Vm;
 use ndc_vm::error::VmError;
-use ndc_vm::value::{Function, MapDefault, NativeFunc, Object, Range, Value};
+use ndc_vm::value::{Function, MapDefault, NativeFunc, Object, Value};
 use ndc_vm::{NativeOp, NativeSpec, ValueIter};
 use std::rc::Rc;
 
@@ -180,8 +180,7 @@ fn unclamped_slice_index(i: i64, size: usize) -> i64 {
 enum VmOffset {
     Element(usize),
     Range(usize, usize),
-    /// The positions of the elements a range with a step, or a reversed
-    /// one, picks, in its order.
+    /// The positions of the elements a range with a step picks, in order.
     Picks(Vec<usize>),
 }
 
@@ -200,15 +199,10 @@ fn extract_vm_offset(
 ) -> Result<VmOffset, VmError> {
     if let Value::Object(obj) = index_value {
         match obj.as_ref() {
-            Object::Range(range) if !range.is_plain() => {
-                return picks(range, container, size).map(VmOffset::Picks);
-            }
-            Object::RangeFrom(range) if !range.is_plain() => {
-                // Like `a..`, it goes from `a`, counted from the end if it's
-                // negative, to the end.
-                let from = slice_index(range.start(), size);
-                let step = usize::try_from(range.step()).unwrap_or(usize::MAX);
-                return Ok(VmOffset::Picks((from..size).step_by(step).collect()));
+            Object::Range(range) if !range.slices() => {
+                return Err(VmError::native(
+                    "a reversed range can't slice: reverse the slice instead, as in `xs[0..-1].reversed()`",
+                ));
             }
             Object::Range(range) => {
                 // Detect reversal from the unclamped endpoints, so an out-of-range
@@ -229,10 +223,14 @@ fn extract_vm_offset(
                 } else {
                     to_idx
                 };
-                return Ok(VmOffset::Range(from_idx, to_idx));
+                return Ok(stepped(from_idx, to_idx, range.step()));
             }
             Object::RangeFrom(range) => {
-                return Ok(VmOffset::Range(slice_index(range.start(), size), size));
+                return Ok(stepped(
+                    slice_index(range.start(), size),
+                    size,
+                    range.step(),
+                ));
             }
             _ => {}
         }
@@ -249,24 +247,15 @@ fn extract_vm_offset(
     Ok(VmOffset::Element(idx))
 }
 
-/// The positions of the elements of `container`, which holds `size`, that
-/// `range` picks: one for each of its `Int`s, in its order, counting a
-/// negative one from the end. `(0..5).step_by(2)` picks 0, 2 and 4.
-fn picks(range: &Range, container: &Value, size: usize) -> Result<Vec<usize>, VmError> {
-    let Some((lowest, highest)) = range.bounds() else {
-        return Ok(Vec::new());
-    };
-    // Every `Int` is in bounds when the lowest and the highest are, which
-    // also bounds how many there are before they're collected.
-    for i in [highest, lowest] {
-        if element_index(i, size).is_none() {
-            return Err(out_of_bounds(i, container, size));
-        }
+/// The slice from position `from` to `to`, or every `step`th element of it,
+/// from its first: `xs[(0..-1).step_by(2)]` is every other element but the
+/// last.
+fn stepped(from: usize, to: usize, step: u64) -> VmOffset {
+    if step == 1 {
+        return VmOffset::Range(from, to);
     }
-    Ok(range
-        .ints()
-        .map(|i| element_index(i, size).expect("checked above"))
-        .collect())
+    let step = usize::try_from(step).unwrap_or(usize::MAX);
+    VmOffset::Picks((from..to).step_by(step).collect())
 }
 
 /// The error for indexing `container`, which holds `size` elements, at `i`:
@@ -468,10 +457,8 @@ fn vm_set_at_index(container: &Value, index_value: &Value, rhs: Value) -> Result
     Ok(())
 }
 
-/// The error for assigning to the elements a range with a step, or a
-/// reversed one, picks: `xs[(0..4).step_by(2)] = [1, 2]`.
+/// The error for assigning to the elements a range with a step picks:
+/// `xs[(0..4).step_by(2)] = [1, 2]`.
 fn stepped_slice_assignment() -> VmError {
-    VmError::native(
-        "cannot assign to a slice with a stepped or reversed range, only with a range like `a..b`",
-    )
+    VmError::native("cannot assign to a slice with a stepped range, only with a range like `a..b`")
 }

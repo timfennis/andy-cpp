@@ -1,4 +1,4 @@
 // Only a range like `a..b` replaces a slice.
-// expect-error: cannot assign to a slice with a stepped or reversed range
+// expect-error: cannot assign to a slice with a stepped range
 let xs = [1, 2, 3, 4];
 xs[(0..4).step_by(2)] = [9, 9];

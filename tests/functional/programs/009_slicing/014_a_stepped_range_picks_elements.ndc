@@ -1,20 +1,19 @@
-// A stepped or reversed range picks the elements at its Ints, in its order,
-// counting a negative one from the end. One without an end goes from its
-// start to the end of what it slices.
-// expect-output: Hlowrd olleh
-// expect-output: [0,20,40] [40,30,20,10,0] [30,10]
-// expect-output: (3,1) [2,1]
-// expect-output: [10,30] [20,40] [30]
-// expect-output: [] hlo
+// A stepped range slices like the range it steps through, counting a
+// negative end from the end and stopping at the end of what it slices, and
+// picks every nth element of that slice, from its first.
+// expect-output: Hlowrd hl
+// expect-output: [0,20,40] [0,20] [10,30] [20,40]
+// expect-output: (10,30) [1,3]
+// expect-output: [10,30] [20,40] [30] []
 
 let xs = [0, 10, 20, 30, 40];
-print("Hello world"[(0..11).step_by(2)], "hello"[reversed(0..5)]);
-print(xs[(0..5).step_by(2)], xs[reversed(0..5)], xs[reversed((-4..-1).step_by(2))]);
+print("Hello world"[(0..11).step_by(2)], "hello"[(0..-1).step_by(2)]);
+print(xs[(0..5).step_by(2)], xs[(0..-1).step_by(2)], xs[(-4..-1).step_by(2)], xs[(2..100).step_by(2)]);
 
 let d = Deque();
 d.push_back(1);
 d.push_back(2);
-print((1, 2, 3)[reversed((0..3).step_by(2))], d[reversed(0..2)]);
+d.push_back(3);
+print((0, 10, 20, 30)[(1..).step_by(2)], d[(0..=2).step_by(2)]);
 
-print(xs[(1..).step_by(2)], xs[(-3..).step_by(2)], xs[(3..).step_by(5)]);
-print(xs[reversed(4..2)], "hello"[(-5..).step_by(2)]);
+print(xs[(1..).step_by(2)], xs[(-3..).step_by(2)], xs[(3..).step_by(5)], xs[(5..).step_by(2)]);

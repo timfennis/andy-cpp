@@ -17,10 +17,10 @@ A range whose start lands after its end (for example `my_list[6..3]`) is out of
 bounds and raises an error rather than returning a reversed or empty slice. This
 holds for lists, strings, tuples and deques alike.
 
-A range with a step, or a reversed one, picks the elements at its numbers, in its order:
+A range with a step picks every so many elements of the slice, starting with its first. To get a slice backwards, reverse it:
 
 ```ndc
-print("Hello world"[(0..11).step_by(2)]);  // Hlowrd
-print("hello"[reversed(0..5)]);            // olleh
+print("Hello world"[(0..11).step_by(2)]);     // Hlowrd
 print([1, 2, 3, 4, 5, 6][(1..).step_by(2)]);  // [2,4,6]
+print([1, 2, 3, 4, 5][0..-1].reversed());     // [4,3,2,1]
 ```

@@ -1,4 +1,0 @@
-// A stepped range picks only elements that are there.
-// expect-error: index 8 is out of bounds for a list of 3 elements
-let xs = [1, 2, 3];
-print(xs[(0..10).step_by(2)]);
