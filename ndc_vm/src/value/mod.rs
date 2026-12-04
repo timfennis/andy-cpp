@@ -121,7 +121,7 @@ pub enum MapDefault {
 #[derive(Clone)]
 pub enum Object {
     Some(Value),
-    String(Rc<VmString>),
+    String(VmString),
     List(RefCell<Vec<Value>>),
     Tuple(Vec<Value>),
     Map {
@@ -186,13 +186,7 @@ impl Value {
     }
 
     pub fn string<S: Into<String>>(string: S) -> Self {
-        Self::Object(Rc::new(Object::String(Rc::new(VmString::new(
-            string.into(),
-        )))))
-    }
-
-    pub fn from_string_rc(rc: Rc<VmString>) -> Self {
-        Self::Object(Rc::new(Object::String(rc)))
+        Self::Object(Rc::new(Object::String(VmString::new(string.into()))))
     }
 
     pub fn range(range: Range) -> Self {
@@ -245,9 +239,7 @@ impl Value {
     pub fn shallow_clone(&self) -> Self {
         match self {
             Self::Object(obj) => match obj.as_ref() {
-                Object::String(rc) => Self::Object(Rc::new(Object::String(Rc::new(
-                    VmString::new(rc.borrow().clone()),
-                )))),
+                Object::String(string) => Self::string(string.borrow().clone()),
                 Object::List(refcell) => Self::Object(Rc::new(Object::List(RefCell::new(
                     refcell.borrow().clone(),
                 )))),
@@ -829,9 +821,7 @@ impl Object {
             // which is in `copies` by the time it's reached again.
             Self::Some(value) => Rc::new(Self::Some(value.deep_copy_with(copies))),
             Self::Tuple(values) => Rc::new(Self::Tuple(deep_copy_all(values.iter(), copies))),
-            Self::String(string) => Rc::new(Self::String(Rc::new(VmString::new(
-                string.borrow().clone(),
-            )))),
+            Self::String(string) => Rc::new(Self::String(VmString::new(string.borrow().clone()))),
             Self::Lazy(lazy) => Rc::new(Self::Lazy(
                 lazy.deep_copy_source(|source| source.deep_copy_with(copies)),
             )),

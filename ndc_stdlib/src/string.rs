@@ -1,10 +1,6 @@
 use ndc_macros::export_module;
 use ndc_vm::ValueIter;
-use ndc_vm::value::{Value, VmString};
-
-use std::rc::Rc;
-
-type StringRepr = Rc<VmString>;
+use ndc_vm::value::{Object, Value, VmString};
 
 use anyhow::{Context, anyhow};
 
@@ -25,6 +21,14 @@ pub fn join_to_string(mut iter: impl Iterator<Item = Value>, sep: &str) -> anyho
     }
 }
 
+/// The string in `value`, which a native's signature says is a `String`.
+fn vm_string(value: &Value) -> &VmString {
+    match value {
+        Value::Object(object) if let Object::String(string) = object.as_ref() => string,
+        _ => unreachable!("the signature promised a string"),
+    }
+}
+
 /// `string` without `prefix` and `suffix`, when it starts and ends with them
 /// without the two overlapping.
 fn circumfix<'a>(string: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
@@ -41,15 +45,16 @@ mod inner {
     }
 
     /// Appends the right string to the left string in place.
-    #[function(name = "++=", return_type = String)]
-    pub fn op_list_concat(left: &mut StringRepr, right: &mut StringRepr) -> Value {
-        if Rc::ptr_eq(left, right) {
-            let new = right.borrow().repeat(2).clone();
-            *left.borrow_mut() = new;
+    #[function(name = "++=", signature = "(String, String) -> String")]
+    pub fn op_list_concat(left: Value, right: Value) -> Value {
+        let (target, appended) = (vm_string(&left), vm_string(&right));
+        if std::ptr::eq(target, appended) {
+            let doubled = target.borrow().repeat(2);
+            *target.borrow_mut() = doubled;
         } else {
-            left.borrow_mut().push_str(&right.borrow())
+            target.borrow_mut().push_str(&appended.borrow());
         }
-        Value::from_string_rc(Rc::clone(left))
+        left
     }
 
     /// Returns the provided value as a string

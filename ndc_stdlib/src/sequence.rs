@@ -148,7 +148,7 @@ mod inner {
                 Object::String(s) => match elem {
                     Value::Object(e) => match e.as_ref() {
                         Object::String(needle) => {
-                            if Rc::ptr_eq(s, needle) {
+                            if std::ptr::eq(s, needle) {
                                 return true;
                             }
                             s.borrow().contains(needle.borrow().as_str())

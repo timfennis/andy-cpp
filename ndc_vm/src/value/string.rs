@@ -3,13 +3,23 @@ use std::cell::{Ref, RefCell, RefMut};
 
 /// Mutable UTF-8 storage with a character index built on the first indexed read.
 /// Both states own the same string allocation; mutable borrows discard the index.
+/// The index is boxed, so a `VmString` takes 32 bytes and fits in an `Object`
+/// without making every `Object` larger.
 pub struct VmString {
     storage: RefCell<Storage>,
 }
 
 enum Storage {
     Plain(String),
-    Indexed(OwnedIndexedChars),
+    Indexed(Box<OwnedIndexedChars>),
+}
+
+/// A string of its own with the same text, as a list's `RefCell<Vec<_>>`
+/// clones.
+impl Clone for VmString {
+    fn clone(&self) -> Self {
+        Self::new(self.borrow().clone())
+    }
 }
 
 impl VmString {
@@ -74,10 +84,10 @@ impl VmString {
             else {
                 unreachable!()
             };
-            *storage = Storage::Indexed(OwnedIndexedChars::new(string));
+            *storage = Storage::Indexed(Box::new(OwnedIndexedChars::new(string)));
         }
         Ref::map(self.storage.borrow(), |storage| match storage {
-            Storage::Indexed(string) => string,
+            Storage::Indexed(string) => &**string,
             Storage::Plain(_) => unreachable!(),
         })
     }
