@@ -241,9 +241,10 @@ pub enum Instr {
     /// `Int` in the register after it, which it includes if `inclusive`:
     /// `for i in 0..n`, or through the `Range` or `RangeFrom` in `counter`:
     /// `for i in r`. Afterwards `counter` holds the first value, or `None`
-    /// if there is none, and the register after it the last. For a `Range`
-    /// or `RangeFrom` the register after that holds what to add to get from
-    /// one value to the next, its step, or minus it for a reversed range.
+    /// if there is none, and then the register after it holds the last. For
+    /// a `Range` or `RangeFrom` the register after that then holds what to
+    /// add to get from one value to the next: its step, or minus it for a
+    /// reversed range.
     ForRange { counter: Reg, inclusive: bool },
     /// `dst` = the next value of the range written in the loop that
     /// [`Instr::ForRange`] started in `counter`, which counts up by one, or

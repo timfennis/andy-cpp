@@ -155,22 +155,23 @@ impl Range {
     pub fn step_by(&self, step: u64) -> Self {
         assert!(step > 0, "internal error: a range's step is at least 1");
         let combined = u128::from(self.step) * u128::from(step);
+        // It counts from the same `Int`, so its ends stay. A step more than
+        // a `u64` holds is more than the span of any range, and so is
+        // `u64::MAX`, but for `i64::MIN..=i64::MAX`: both leave only the
+        // first `Int`.
         match (u64::try_from(combined), self.span_ends()) {
-            // It counts from the same `Int`, so its ends stay.
             (Ok(step), _) => Self { step, ..*self },
-            (Err(_), None) => Self {
-                step: u64::MAX,
-                ..*self
-            },
-            // A step that doesn't fit in a `u64` is more than the span of
-            // any range, which leaves only the first `Int`.
-            (Err(_), Some((lowest, highest))) => {
-                let first = if self.descending { highest } else { lowest };
+            (Err(_), Some((i64::MIN, i64::MAX))) => {
+                let first = if self.descending { i64::MAX } else { i64::MIN };
                 Self {
                     written: self.written && !self.descending,
                     ..Self::new(first, first, true)
                 }
             }
+            (Err(_), _) => Self {
+                step: u64::MAX,
+                ..*self
+            },
         }
     }
 
@@ -454,6 +455,9 @@ mod tests {
             [i64::MAX]
         );
         assert_eq!(ints(range.step_by(1 << 63)), [i64::MIN, 0]);
+        let short = Range::new(-1, 2, false).step_by(1 << 62).step_by(8);
+        assert_eq!(ints(short), [-1]);
+        assert_eq!((short.start(), short.end()), (-1, 2));
         assert_eq!(ints(range.step_by(1 << 63).reversed()), [0, i64::MIN]);
     }
 
