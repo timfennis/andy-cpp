@@ -1,0 +1,40 @@
+// A literal made only of literals may be built once, where nothing can change
+// it, but that never shows: a loop over strings gets new ones each time it
+// runs, a tuple holding a list is a new tuple, a set built once iterates as
+// one built each time, and a minus on a number takes the number's type.
+// expect-output: a!
+// expect-output: a!
+// expect-output: [2,3]
+// expect-output: [2,3]
+// expect-output: [1,0] [2,0]
+// expect-output: [1,0] [2,0]
+// expect-output: true
+// expect-output: [1.5,-1.0] (0,-1) -2.5
+for i in 0..2 {
+    for s in ["a"] {
+        s ++= "!";
+        print(s);
+    }
+}
+
+for i in 0..2 {
+    let t = (1, [2]);
+    t[1].push(3);
+    print(t[1]);
+}
+
+for i in 0..2 {
+    let lists = [];
+    for xs in ([1], [2]) {
+        xs.push(0);
+        lists.push(xs);
+    }
+    print(lists[0], lists[1]);
+}
+
+let three = 3;
+let built_once = [k for k in %{5, 3, 9, 1, 12, 7, 40, 33}];
+let built_each_time = [k for k in %{5, three, 9, 1, 12, 7, 40, 33}];
+print(built_once == built_each_time);
+
+print([1.5, -1], (0, -1), -2.5);

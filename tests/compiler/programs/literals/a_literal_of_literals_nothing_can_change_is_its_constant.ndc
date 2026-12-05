@@ -1,0 +1,15 @@
+// A literal made only of literals is built once, as a constant (`LoadK`), where
+// nothing can change it: a tuple of numbers anywhere, `(0, 0)` and `-1`
+// included, a list of them a `for` loop goes over, and any of them as an
+// operand an instruction only reads, as `%{"?"}` for `==`. A list of strings a
+// loop goes over, a list a variable holds, a tuple holding a list and a set
+// with a variable in it are made each time (`MakeList`, `MakeTuple`, `MakeMap`).
+// compile: stdlib
+fn f(p: (Int, Int), c: String) {
+    for d in [(-1, 0), (0, 1)] {}
+    for s in ["a", "b"] {}
+    let at_origin = p == (0, 0);
+    let unknown = %{"?"} == %{c};
+    let xs = [1, 2];
+    let t = (1, [2]);
+}
