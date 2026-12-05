@@ -17,17 +17,19 @@
 0009  Jump -2                              -> 0008
 0010  LoadK r6, k3                         (0,0)
 0011  Equal r2, r0, r6
-0012  LoadK r6, k4                         %{"?"}
-0013  Copy r7, r1
-0014  LoadUnit r8
-0015  MakeMap r7, r7, 1
-0016  Equal r3, r6, r7
-0017  LoadK r6, k5                         1
-0018  LoadK r7, k6                         2
-0019  MakeList r4, r6, 2
-0020  LoadK r6, k7                         1
-0021  LoadK r8, k8                         2
-0022  MakeList r7, r8, 1
-0023  MakeTuple r5, r6, 2
-0024  LoadUnit r6
-0025  Return r6
+0012  MakeString r6, k4                    "?"
+0013  LoadUnit r7
+0014  MakeMap r6, r6, 1
+0015  Copy r7, r1
+0016  LoadUnit r8
+0017  MakeMap r7, r7, 1
+0018  Equal r3, r6, r7
+0019  LoadK r6, k5                         1
+0020  LoadK r7, k6                         2
+0021  MakeList r4, r6, 2
+0022  LoadK r6, k7                         1
+0023  LoadK r8, k8                         2
+0024  MakeList r7, r8, 1
+0025  MakeTuple r5, r6, 2
+0026  LoadUnit r6
+0027  Return r6

@@ -55,9 +55,12 @@ enum Dest {
     /// Wherever is cheapest: a local variable's own register, or a new
     /// temporary.
     Any,
-    /// As [`Self::Any`], for an operand of an instruction that only reads
-    /// it, as `==` does: a string literal there is the constant itself, as
-    /// nothing can store or change it, instead of a new string.
+    /// As [`Self::Any`], for an operand of an instruction that borrows it
+    /// instead of taking it, as `==` does: a string literal there is the
+    /// constant itself instead of a new string. That's safe only because no
+    /// instruction that borrows a string keeps or changes it; the ones that
+    /// hand out a part of their operand (`ListIndex`, `TupleIndex`) or
+    /// change it (`ListSet`) never get a string.
     Read,
 }
 
@@ -658,10 +661,11 @@ impl Compiler {
         expression: ExpressionLocation,
         dest: Dest,
     ) -> Result<Operand, CompileError> {
-        // A literal made of literals is built once, as a constant, where
-        // nothing can change it: everywhere for one nothing can change, as
-        // `(0, -1)`, and as an operand an instruction only reads for any
-        // other, as `%{"?"}` in `xs == %{"?"}`.
+        // A literal made of literals that nothing can change, as `(0, -1)`,
+        // is built once, as a constant, wherever it is. One that can change,
+        // as `[[1]]`, is made each time it runs: even an instruction that
+        // only borrows its operand may hand out a part of it, as `[[1]][0]`
+        // does, or change it, as `xs[0] = 1` does.
         if dest != Dest::Discard
             && matches!(
                 expression.expression,
@@ -673,7 +677,7 @@ impl Compiler {
                     | Expression::OperatorCall { .. }
             )
             && let Some(value) = self.literal_value(&expression)
-            && (dest == Dest::Read || value.is_immutable())
+            && value.is_immutable()
         {
             return self.load_constant(value, dest, expression.span);
         }

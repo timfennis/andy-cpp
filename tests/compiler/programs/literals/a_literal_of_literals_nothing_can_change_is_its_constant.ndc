@@ -1,9 +1,10 @@
-// A literal made only of literals is built once, as a constant (`LoadK`), where
-// nothing can change it: a tuple of numbers anywhere, `(0, 0)` and `-1`
-// included, a list of them a `for` loop goes over, and any of them as an
-// operand an instruction only reads, as `%{"?"}` for `==`. A list of strings a
-// loop goes over, a list a variable holds, a tuple holding a list and a set
-// with a variable in it are made each time (`MakeList`, `MakeTuple`, `MakeMap`).
+// A literal made only of literals that nothing can change is built once, as a
+// constant (`LoadK`): a tuple of numbers anywhere, `(0, 0)` and `-1` included,
+// and a list of them a `for` loop goes over, as the loop gives out only
+// numbers. A literal that can change is made each time it runs, even as an
+// operand `==` only reads (`%{"?"}`, `MakeMap`): a list of strings a loop goes
+// over, a list a variable holds and a tuple holding a list (`MakeList`,
+// `MakeTuple`).
 // compile: stdlib
 fn f(p: (Int, Int), c: String) {
     for d in [(-1, 0), (0, 1)] {}

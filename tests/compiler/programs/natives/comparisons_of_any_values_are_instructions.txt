@@ -2,11 +2,13 @@
 0000  LoadK r1, k0                         "a"
 0001  LoadK r2, k1                         "b"
 0002  Less r1, r1, r2
-0003  LoadK r1, k2                         [1]
-0004  LoadK r2, k3                         [1]
-0005  Equal r1, r1, r2
-0006  LoadK r1, k4                         (1,2)
-0007  LoadK r2, k5                         (2,1)
-0008  NotEqual r1, r1, r2
-0009  LoadUnit r0
-0010  Halt r0
+0003  LoadK r1, k2                         1
+0004  MakeList r1, r1, 1
+0005  LoadK r2, k3                         1
+0006  MakeList r2, r2, 1
+0007  Equal r1, r1, r2
+0008  LoadK r1, k4                         (1,2)
+0009  LoadK r2, k5                         (2,1)
+0010  NotEqual r1, r1, r2
+0011  LoadUnit r0
+0012  Halt r0

@@ -1,0 +1,18 @@
+// A part of a literal that can change, as the inner list of `[[1]]`, is new
+// each time the literal runs, even where it's read with an index: changing
+// the one an earlier call gave doesn't change the next.
+// expect-output: [1]
+// expect-output: [1] [5]
+fn f() => [[1]][0];
+let a = f();
+a.push(2);
+print(f());
+
+fn g() {
+    let first = [[1], [5]][0];
+    let second = [[1], [5]][1];
+    first.push(9);
+    second
+}
+g();
+print(f(), g());
