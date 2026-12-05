@@ -159,3 +159,12 @@ Only `Int` supports bitwise operations and shifts:
 | `<<` | Checked left shift |
 
 Use `Int` values for list indices, range bounds, and APIs that take counts. Convert with `int(value)` when the value fits in `i64`.
+
+## Other bases
+
+`string` with a base writes an `Int` in that base, from 2 to 36, and `int` with a base reads it back:
+
+```ndc
+print(123.string(8), 255.string(16), 5.string(2));  // 173 ff 101
+print(int("173", 8), int("ff", 16));                // 123 255
+```
