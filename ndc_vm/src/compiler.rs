@@ -26,7 +26,7 @@
 use crate::chunk::{Builder, Label};
 use crate::instr::{DefaultKind, Instr, Reg, WINDOW};
 use crate::native_op::NativeOp;
-use crate::value::{CompiledFunction, Function};
+use crate::value::{CompiledFunction, Function, MapDefault, Range, RangeFrom};
 use crate::{Natives, Value};
 use ndc_analysis::{Analysis, Binding, Callee, CaptureSource, Instance, ResolvedVar};
 use ndc_core::collections::{HashMap, HashSet};
@@ -55,9 +55,12 @@ enum Dest {
     /// Wherever is cheapest: a local variable's own register, or a new
     /// temporary.
     Any,
-    /// As [`Self::Any`], for an operand of an instruction that only reads
-    /// it, as `==` does: a string literal there is the constant itself, as
-    /// nothing can store or change it, instead of a new string.
+    /// As [`Self::Any`], for an operand of an instruction that borrows it
+    /// instead of taking it, as `==` does: a string literal there is the
+    /// constant itself instead of a new string. That's safe only because no
+    /// instruction that borrows a string keeps or changes it; the ones that
+    /// hand out a part of their operand (`ListIndex`, `TupleIndex`) or
+    /// change it (`ListSet`) never get a string.
     Read,
 }
 
@@ -658,6 +661,26 @@ impl Compiler {
         expression: ExpressionLocation,
         dest: Dest,
     ) -> Result<Operand, CompileError> {
+        // A literal made of literals that nothing can change, as `(0, -1)`,
+        // is built once, as a constant, wherever it is. One that can change,
+        // as `[[1]]`, is made each time it runs: even an instruction that
+        // only borrows its operand may hand out a part of it, as `[[1]][0]`
+        // does, or change it, as `xs[0] = 1` does.
+        if dest != Dest::Discard
+            && matches!(
+                expression.expression,
+                Expression::Tuple { .. }
+                    | Expression::List { .. }
+                    | Expression::Map { .. }
+                    | Expression::RangeExclusive { .. }
+                    | Expression::RangeInclusive { .. }
+                    | Expression::OperatorCall { .. }
+            )
+            && let Some(value) = self.literal_value(&expression)
+            && value.is_immutable()
+        {
+            return self.load_constant(value, dest, expression.span);
+        }
         let ExpressionLocation {
             id,
             expression,
@@ -667,25 +690,7 @@ impl Compiler {
             Expression::BoolLiteral(b) => self.load_constant(Value::Bool(b), dest, span),
             Expression::NoneLiteral => self.load_constant(Value::None, dest, span),
             Expression::NumericLiteral(literal) => {
-                let value = match literal {
-                    // An integer literal is what its use made it: `1` in
-                    // `[1.5, 1]` is a Float.
-                    NumericLiteral::Int64(i) => match self.analysis.expr_types.get(&id) {
-                        Some(StaticType::Float) => Value::float(i as f64),
-                        Some(StaticType::Number) => {
-                            Value::number(crate::value::AdvancedNumber::Int(i.into()))
-                        }
-                        _ => Value::int(i),
-                    },
-                    NumericLiteral::Float64(f) => Value::float(f),
-                    NumericLiteral::NumberInt(i) => {
-                        Value::number(crate::value::AdvancedNumber::Int(i))
-                    }
-                    NumericLiteral::NumberFloat(f) => {
-                        Value::number(crate::value::AdvancedNumber::Float(f))
-                    }
-                    NumericLiteral::Complex(c) => Value::complex(c),
-                };
+                let value = self.numeric_value(id, &literal);
                 self.load_constant(value, dest, span)
             }
             Expression::StringLiteral(text) => {
@@ -822,6 +827,116 @@ impl Compiler {
                 self.compile_range(start, end, false, dest, span)
             }
         }
+    }
+
+    /// The value of the number literal `literal` at `id`. An integer
+    /// literal is what its use made it: `1` in `[1.5, 1]` is a Float.
+    fn numeric_value(&self, id: NodeId, literal: &NumericLiteral) -> Value {
+        match literal {
+            NumericLiteral::Int64(i) => match self.analysis.expr_types.get(&id) {
+                Some(StaticType::Float) => Value::float(*i as f64),
+                Some(StaticType::Number) => {
+                    Value::number(crate::value::AdvancedNumber::Int((*i).into()))
+                }
+                _ => Value::int(*i),
+            },
+            NumericLiteral::Float64(f) => Value::float(*f),
+            NumericLiteral::NumberInt(i) => {
+                Value::number(crate::value::AdvancedNumber::Int(i.clone()))
+            }
+            NumericLiteral::NumberFloat(f) => {
+                Value::number(crate::value::AdvancedNumber::Float(*f))
+            }
+            NumericLiteral::Complex(c) => Value::complex(*c),
+        }
+    }
+
+    /// The value of `expression` if it's a literal made only of literals,
+    /// which the compiler can build once instead of each time it runs:
+    /// `(0, -1)`, `[1, 2.5]`, `%{"?"}` or `0..10`, each built as the
+    /// instructions that make it would. It's `None` for one with anything
+    /// that runs code in it, as a variable or a call, and for one whose
+    /// making would fail, which is left to fail when it runs: only literals
+    /// and a minus on a number are worked out here.
+    fn literal_value(&self, expression: &ExpressionLocation) -> Option<Value> {
+        let all = |values: &[ExpressionLocation]| {
+            values
+                .iter()
+                .map(|value| self.literal_value(value))
+                .collect::<Option<Vec<_>>>()
+        };
+        Some(match &expression.expression {
+            Expression::BoolLiteral(value) => Value::Bool(*value),
+            Expression::NoneLiteral => Value::None,
+            Expression::NumericLiteral(literal) => self.numeric_value(expression.id, literal),
+            Expression::StringLiteral(text) => Value::string(text.as_str()),
+            Expression::Grouping(inner) => self.literal_value(inner)?,
+            Expression::Tuple { values } => Value::tuple(all(values)?),
+            Expression::List { values } => Value::list(all(values)?),
+            Expression::Map { values, default } => {
+                let default = match default {
+                    None => None,
+                    Some(default) if self.default_kind(default.id) == DefaultKind::Value => {
+                        Some(MapDefault::Value(self.literal_value(default)?))
+                    }
+                    Some(_) => return None,
+                };
+                let pairs = values
+                    .iter()
+                    .map(|(key, value)| {
+                        let value = match value {
+                            Some(value) => self.literal_value(value)?,
+                            None => Value::unit(),
+                        };
+                        Some((self.literal_value(key)?, value))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Value::map_literal(pairs, values.len(), default)
+            }
+            Expression::RangeExclusive { start, end }
+            | Expression::RangeInclusive { start, end } => {
+                let inclusive = matches!(expression.expression, Expression::RangeInclusive { .. });
+                let Value::Int(start) = self.literal_value(start.as_deref()?)? else {
+                    return None;
+                };
+                match end {
+                    None => Value::range_from(RangeFrom::new(start)),
+                    Some(end) => {
+                        let Value::Int(end) = self.literal_value(end)? else {
+                            return None;
+                        };
+                        Value::range(Range::new(start, end, inclusive))
+                    }
+                }
+            }
+            // A minus on a number, as `-1`, is the number it makes, unless
+            // making it fails.
+            Expression::OperatorCall {
+                function,
+                arguments,
+            } => {
+                let [operand] = arguments.as_slice() else {
+                    return None;
+                };
+                let Some(NativeCall::Op(op @ (NativeOp::NegInt | NativeOp::NegFloat))) =
+                    self.native_call(&self.binding(function.id))
+                else {
+                    return None;
+                };
+                if !matches!(operand.expression, Expression::NumericLiteral(_)) {
+                    return None;
+                }
+                let value = self.literal_value(operand)?;
+                if !matches!(
+                    (op, &value),
+                    (NativeOp::NegInt, Value::Int(_)) | (NativeOp::NegFloat, Value::Float(_))
+                ) {
+                    return None;
+                }
+                op.unary(&value).ok()?
+            }
+            _ => return None,
+        })
     }
 
     /// Puts `value`, a constant, where `dest` says.
@@ -2213,10 +2328,18 @@ impl Compiler {
                         IterNextKind::Steps(counter)
                     }
                     _ => {
+                        // A literal of literals the loop can't change through
+                        // what it gives out is built once, as a constant.
+                        let operand = match self.literal_value(sequence) {
+                            Some(value) if value.iterates_immutably() => {
+                                self.load_constant(value, Dest::Any, sequence_span)?
+                            }
+                            _ => self.compile_expr(sequence.clone(), Dest::Any)?,
+                        };
                         // The iterator takes the sequence's temporary, or one
                         // of its own when the sequence is a local, and its
                         // position the register after it.
-                        let (iter, src) = match self.compile_expr(sequence.clone(), Dest::Any)? {
+                        let (iter, src) = match operand {
                             Operand::Temp(reg) if reg.index() + 1 == self.next_temp => (reg, reg),
                             Operand::Temp(reg) | Operand::Local(reg) => {
                                 (self.alloc_temp(sequence_span)?, reg)

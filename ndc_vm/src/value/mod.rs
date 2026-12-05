@@ -205,6 +205,73 @@ impl Value {
         Self::Object(Rc::new(Object::Tuple(values)))
     }
 
+    /// The map a map literal makes of its `pairs`, of which there are
+    /// `len`, put in in order, so a key replaces an equal one before it:
+    /// `%{1: "a", 1: "b"}` is `%{1: "b"}`. It makes the map as the VM's
+    /// `MakeMap` does, with room for `len` keys, so a map the compiler
+    /// builds as a constant iterates in the same order as one `MakeMap`
+    /// makes.
+    pub fn map_literal(
+        pairs: impl IntoIterator<Item = (Self, Self)>,
+        len: usize,
+        default: Option<MapDefault>,
+    ) -> Self {
+        let mut entries = HashMap::with_capacity_and_hasher(len, Default::default());
+        for (key, value) in pairs {
+            entries.insert(key, value);
+        }
+        Self::Object(Rc::new(Object::map(entries, default)))
+    }
+
+    /// Whether nothing can change this value, or anything in it: a number,
+    /// a bool, `None`, a range, or a tuple or option of those, as
+    /// `(-1, 0)`. A string, list, map, deque, heap or struct can change,
+    /// through anything that holds it, and so can a tuple that holds one,
+    /// as `(1, [])`.
+    pub fn is_immutable(&self) -> bool {
+        match self {
+            Self::Int(_) | Self::Float(_) | Self::Number(_) | Self::Bool(_) | Self::None => true,
+            Self::Object(object) => match object.as_ref() {
+                Object::Tuple(values) => values.iter().all(Self::is_immutable),
+                Object::Some(value) => value.is_immutable(),
+                Object::Range(_) | Object::RangeFrom(_) => true,
+                Object::String(_)
+                | Object::List(_)
+                | Object::Map { .. }
+                | Object::Function(_)
+                | Object::Struct { .. }
+                | Object::Lazy(_)
+                | Object::Cursor(_)
+                | Object::LazyCursor(_)
+                | Object::Deque(_)
+                | Object::MinHeap(_)
+                | Object::MaxHeap(_) => false,
+            },
+            Self::Cell(_) => false,
+        }
+    }
+
+    /// Whether going over this value with a `for` loop gives out only
+    /// values nothing can change, or new ones, so a loop can't change it
+    /// through what it gets: a string's characters are new strings, and
+    /// `[(0, 1), (1, 0)]` gives tuples of numbers. `["a", "b"]` gives the
+    /// strings it holds, which the loop could change.
+    pub fn iterates_immutably(&self) -> bool {
+        let Self::Object(object) = self else {
+            return false;
+        };
+        match object.as_ref() {
+            Object::String(_) | Object::Range(_) | Object::RangeFrom(_) => true,
+            Object::Tuple(values) => values.iter().all(Self::is_immutable),
+            Object::List(values) => values.borrow().iter().all(Self::is_immutable),
+            Object::Map { entries, .. } => entries
+                .borrow()
+                .iter()
+                .all(|(key, value)| key.is_immutable() && value.is_immutable()),
+            _ => false,
+        }
+    }
+
     /// `Some(value)`, or `None` when there's no value.
     pub fn option(value: Option<Self>) -> Self {
         value.map_or(Self::None, |value| {

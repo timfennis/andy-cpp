@@ -155,7 +155,9 @@ impl Builder {
         self.labels[label.0] = Some(self.code.len());
     }
 
-    /// The index of a new constant holding `value`.
+    /// The index of a new constant holding `value`. Equal constants aren't
+    /// merged: `1 == 1.0`, and they hash alike, so a pool that kept one of
+    /// them would make `[1.0]` the constant `[1]`.
     pub fn constant(&mut self, value: Value) -> u32 {
         self.constants.push(value);
         u32::try_from(self.constants.len() - 1)
