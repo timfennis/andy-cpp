@@ -1,16 +1,16 @@
 # Andy C++
 
-Andy C++ is a programming language built primarily for solving [Advent of Code](https://adventofcode.com/) puzzles and quick one-off scripts. It's syntax and semantics are designed to feel familiar to those who know Rust, while offering some of the high-level flexibility from Python (without all of its pitfalls).     
+Andy C++ is a programming language built primarily for solving [Advent of Code](https://adventofcode.com/) puzzles and quick one-off scripts. Its syntax and semantics are designed to feel familiar to those who know Rust, while offering some of the high-level flexibility from Python (without all of its pitfalls).     
 
-Since version 0.3.0 the language uses a custom byte-code VM based on the Crafting Interpreters book. Code is: lexed, parsed, analysed, compiled and executed in separate steps. The project ships as a single binary that contains everything including a REPL, LSP and basic profiler. 
+Code is lexed, parsed, type checked, compiled to bytecode and run on a register-based VM, in separate steps. The project ships as a single binary that contains everything including a REPL, LSP and code formatter.
 
 **Features:**
 * Arbitrary-precision arithmetic (including rational numbers)
-* A dynamic type system that tries to rescue you with static type checks ahead of compilation
+* [Static types](https://timfennis.github.io/andy-cpp/reference/types.html) that are inferred, so annotations are optional, and mistakes are reported before the program runs
 * Higher order functions and closures
 * `a.map(b)` and `map(a,b)` are [exactly the same](https://timfennis.github.io/andy-cpp/features/method-call-syntax.html)
 * Functions that take two arguments can be used in [augmented assignment](https://timfennis.github.io/andy-cpp/features/augmented-assignment.html): `l map= fn(x) => x + 3`
-* Marking a function `pure` enables [memoization](https://timfennis.github.io/andy-cpp/features/memoization.html) (but only through hashing, no equality checks; use at your own risk)
+* Marking a function `pure` enables [memoization](https://timfennis.github.io/andy-cpp/features/memoization.html)
 * Built in support for default dictionaries, MinHeap, MaxHeap and Deque
 * A pretty rich but work in progress standard library
 
@@ -47,7 +47,7 @@ ndc docs
 ndc docs map  # filter by the keyword 'map'
 ```
 
-For the language manual, see <https://timfennis.github.io/andy-cpp/>.
+For the language manual, see <https://timfennis.github.io/andy-cpp/>. You can also try the language in the browser in its [playground](https://timfennis.github.io/andy-cpp/playground.html).
 
 ### Editor support
 
