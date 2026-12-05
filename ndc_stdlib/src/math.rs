@@ -1139,6 +1139,16 @@ fn register_conversions(env: &mut FunctionRegistry<NativeSpec>) {
             parse_int_in_base(first, second).map(Value::Int)
         },
     );
+    declare_signature(
+        env,
+        "string",
+        "(Int, Int) -> String",
+        "Writes an integer in a base from 2 to 36, with lowercase letters for the digits above 9: `string(123, 8)` gives `\"173\"`, `string(255, 16)` gives `\"ff\"`. `int` reads it back.",
+        |args| {
+            let [first, second] = exactly(args);
+            write_int_in_base(first, second).map(Value::string)
+        },
+    );
 
     for left_mode in NumericMode::ALL {
         for right_mode in NumericMode::ALL {
@@ -1228,13 +1238,7 @@ fn convert_to_int(value: &Value) -> Result<i64, VmError> {
 /// The `Int` the string `text` writes in base `base`: `"ff"` in base 16 is
 /// 255.
 fn parse_int_in_base(text: &Value, base: &Value) -> Result<i64, VmError> {
-    let Value::Int(base) = *base else {
-        not_of_mode(NumericMode::Int, base)
-    };
-    let radix = u32::try_from(base)
-        .ok()
-        .filter(|radix| (2..=36).contains(radix))
-        .ok_or_else(|| VmError::native(format!("a base is from 2 to 36, not {base}")))?;
+    let radix = radix(base)?;
     let Value::Object(object) = text else {
         unreachable!("the signature promised a String");
     };
@@ -1248,6 +1252,41 @@ fn parse_int_in_base(text: &Value, base: &Value) -> Result<i64, VmError> {
             quoted(&text)
         ))
     })
+}
+
+/// The digits of the `Int` `number` in base `base`, with a `-` in front of a
+/// negative one: 123 in base 8 is `"173"`, -255 in base 16 is `"-ff"`.
+fn write_int_in_base(number: &Value, base: &Value) -> Result<String, VmError> {
+    let Value::Int(number) = *number else {
+        not_of_mode(NumericMode::Int, number)
+    };
+    let radix = radix(base)?;
+    let mut rest = number.unsigned_abs();
+    let mut digits = Vec::new();
+    loop {
+        let digit = u32::try_from(rest % u64::from(radix)).expect("a digit is less than the base");
+        digits.push(char::from_digit(digit, radix).expect("a digit is less than the base"));
+        rest /= u64::from(radix);
+        if rest == 0 {
+            break;
+        }
+    }
+    if number < 0 {
+        digits.push('-');
+    }
+    Ok(digits.into_iter().rev().collect())
+}
+
+/// The base `base`, an `Int`, as a radix, or an error when it's not from 2
+/// to 36.
+fn radix(base: &Value) -> Result<u32, VmError> {
+    let Value::Int(base) = *base else {
+        not_of_mode(NumericMode::Int, base)
+    };
+    u32::try_from(base)
+        .ok()
+        .filter(|radix| (2..=36).contains(radix))
+        .ok_or_else(|| VmError::native(format!("a base is from 2 to 36, not {base}")))
 }
 
 fn convert_to_float(value: &Value) -> Result<f64, VmError> {
