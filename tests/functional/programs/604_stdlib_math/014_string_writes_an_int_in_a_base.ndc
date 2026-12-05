@@ -1,0 +1,17 @@
+// `string` with a base writes an Int in that base, from 2 to 36, which `int`
+// with the same base reads back.
+// expect-output: 173 ff -ff 101 0 zz -1000000000000000000000000000000000000000000000000000000000000000
+print(
+    string(123, 8),
+    string(255, 16),
+    string(-255, 16),
+    5.string(2),
+    string(0, 10),
+    string(1295, 36),
+    string(-9223372036854775807 - 1, 2),
+);
+for n in [0, 1, -1, 42, 9223372036854775807, -9223372036854775807 - 1] {
+    for base in 2..=36 {
+        assert_eq(int(string(n, base), base), n);
+    }
+}
