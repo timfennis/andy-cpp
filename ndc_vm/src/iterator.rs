@@ -67,7 +67,7 @@ impl ValueIter {
             Object::List(_) | Object::Tuple(_) | Object::Deque(_) => {
                 Self::Seq(SeqIter::new(Rc::clone(object)))
             }
-            Object::String(string) => Self::String(StringIter::new(Rc::clone(string))),
+            Object::String(_) => Self::String(StringIter::new(Rc::clone(object))),
             Object::Map { .. } => Self::Map(MapIter::new(Rc::clone(object))),
             Object::MinHeap(heap) => Self::Heap(HeapIter::new_min(heap)),
             Object::MaxHeap(heap) => Self::Heap(HeapIter::new_max(heap)),
@@ -275,32 +275,42 @@ impl HeapIter {
 /// by the character's position: a character added in a loop is visited, and
 /// one removed before the position shifts the rest back, as with a list.
 pub struct StringIter {
-    string: Rc<VmString>,
+    /// An `Object::String`.
+    object: Rc<Object>,
     index: usize,
 }
 
 impl StringIter {
-    pub fn new(string: Rc<VmString>) -> Self {
-        Self { string, index: 0 }
+    /// A cursor over the characters of `object`, which is an
+    /// `Object::String`.
+    pub fn new(object: Rc<Object>) -> Self {
+        Self { object, index: 0 }
+    }
+
+    fn string(&self) -> &VmString {
+        match self.object.as_ref() {
+            Object::String(string) => string,
+            _ => unreachable!("a string cursor holds a string"),
+        }
     }
 
     /// The characters this cursor hasn't given yet, read without making a
     /// value for each: after one element of `"abc"`, `"bc"`.
     pub fn rest(&self) -> Ref<'_, str> {
-        Ref::map(self.string.indexed(), |chars| {
+        Ref::map(self.string().indexed(), |chars| {
             let from = chars.get_index(self.index).unwrap_or(chars.len());
             &chars[from..]
         })
     }
 
     fn next(&mut self) -> Option<Value> {
-        let ch = self.string.indexed().get_char(self.index)?;
+        let ch = self.string().indexed().get_char(self.index)?;
         self.index += 1;
         Some(Value::string(ch.to_string()))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.string.char_count().saturating_sub(self.index);
+        let remaining = self.string().char_count().saturating_sub(self.index);
         (remaining, Some(remaining))
     }
 }

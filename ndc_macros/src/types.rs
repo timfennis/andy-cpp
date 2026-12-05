@@ -39,10 +39,6 @@ pub enum NdcType {
     StrRef,
     /// `&mut String`
     MutString,
-    /// `&StringRepr` or owned `StringRepr`
-    StringRepr,
-    /// `&mut StringRepr`
-    MutStringRepr,
     /// `ndc_vm::value::Value`
     VmValue,
     /// `ndc_vm::ValueIter`: the elements of an argument the signature says
@@ -118,7 +114,6 @@ fn classify_owned(ty: &syn::Type) -> Option<NdcType> {
         "usize" => Some(NdcType::Usize),
         "Complex64" => Some(NdcType::Complex64),
         "String" => Some(NdcType::String),
-        "StringRepr" => Some(NdcType::StringRepr),
         "BigInt" => Some(NdcType::BigInt),
         "BigRational" => Some(NdcType::BigRational),
         "Value" => Some(NdcType::VmValue),
@@ -156,7 +151,6 @@ fn classify_ref(inner: &syn::Type) -> Option<NdcType> {
         NdcType::BigInt => Some(NdcType::BigIntRef),
         NdcType::BigRational => Some(NdcType::BigRationalRef),
         NdcType::String => Some(NdcType::String),
-        NdcType::StringRepr => Some(NdcType::StringRepr),
         _ => None,
     }
 }
@@ -167,9 +161,6 @@ fn classify_ref_mut(inner: &syn::Type) -> Option<NdcType> {
     }
     if is_path_ident(inner, "String") {
         return Some(NdcType::MutString);
-    }
-    if is_path_ident(inner, "StringRepr") {
-        return Some(NdcType::MutStringRepr);
     }
     if is_collection_of_vm_value(inner, "Vec") {
         return Some(NdcType::MutVecOfValue);

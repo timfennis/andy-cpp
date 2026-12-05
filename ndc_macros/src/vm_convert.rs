@@ -318,31 +318,6 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
             }
         }
 
-        NdcType::StringRepr | NdcType::MutStringRepr => {
-            let err = arg_error(position, "string");
-            let obj = format_ident!("{temp}_obj");
-            let inner = format_ident!("{temp}_inner");
-            let pass = if ndc_type == NdcType::MutStringRepr {
-                quote! { &mut #temp }
-            } else {
-                quote! { &#temp }
-            };
-            VmInputArg {
-                extract: quote! {
-                    let ndc_vm::value::Value::Object(ref #obj) = *#raw else {
-                        return Err(#err);
-                    };
-                    let ndc_vm::value::Object::String(ref #inner) = *#obj.as_ref() else {
-                        return Err(#err);
-                    };
-                    let mut #temp = #inner.clone();
-                },
-                pass,
-                static_type: quote! { ndc_core::StaticType::String },
-                borrow: Borrow::None,
-            }
-        }
-
         NdcType::MutVecOfValue => refcell_collection_arg(
             position,
             "list",
