@@ -660,7 +660,6 @@ name = "functional_tests"
 version = "0.4.1"
 dependencies = [
  "ndc_interpreter",
- "ndc_smt",
  "ndc_stdlib",
 ]
 
@@ -1103,6 +1102,8 @@ name = "ndc_smt"
 version = "0.4.1"
 dependencies = [
  "ndc_core",
+ "ndc_interpreter",
+ "ndc_stdlib",
  "ndc_vm",
  "num",
 ]

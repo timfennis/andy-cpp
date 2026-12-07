@@ -1,5 +1,4 @@
 use ndc_interpreter::Interpreter;
-use ndc_smt as _;
 
 /// An interpreter that runs lines as the REPL does.
 fn repl_interpreter() -> Interpreter {

@@ -5,7 +5,6 @@
 //! the program prints.
 
 use ndc_interpreter::Interpreter;
-use ndc_smt as _;
 
 /// What `program` prints, which must run without an error.
 fn run(program: &str) -> String {

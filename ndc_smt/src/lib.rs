@@ -19,6 +19,10 @@ mod sexp;
 mod solver;
 mod term;
 
+// What the programs in `tests/` run with, which the unit tests don't use.
+#[cfg(test)]
+use {ndc_interpreter as _, ndc_stdlib as _};
+
 use std::any::Any;
 use std::fmt;
 use std::hash::{Hash, Hasher};
