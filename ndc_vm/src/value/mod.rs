@@ -13,9 +13,9 @@ pub use string::VmString;
 use crate::hash_map::HashMap;
 use crate::iterator::ValueIter;
 use crate::lazy::{Lazy, LazyCursor};
-use ndc_core::StaticType;
 use ndc_core::collections::quality_hasher;
 use ndc_core::r#struct::StructInfo;
+use ndc_core::{StaticType, TypeCtor};
 use std::cell::RefCell;
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
@@ -380,11 +380,11 @@ impl Value {
         *budget -= 1;
 
         match self {
-            Self::Int(_) => StaticType::Int,
-            Self::Float(_) => StaticType::Float,
-            Self::Number(_) => StaticType::Number,
-            Self::Bool(_) => StaticType::Bool,
-            Self::None => StaticType::Option(Box::new(StaticType::Any)),
+            Self::Int(_) => StaticType::int(),
+            Self::Float(_) => StaticType::float(),
+            Self::Number(_) => StaticType::number(),
+            Self::Bool(_) => StaticType::bool(),
+            Self::None => StaticType::option(StaticType::Any),
             Self::Object(obj) => obj.static_type_with_budget(depth, budget),
             Self::Cell(cell) => cell.borrow().static_type_with_budget(depth, budget),
         }
@@ -498,14 +498,17 @@ impl Value {
         // or cyclic; checking against another type takes no time to redo.
         let looks_inside = matches!(
             target,
-            StaticType::Option(_)
-                | StaticType::List(_)
-                | StaticType::Deque(_)
-                | StaticType::Tuple(_)
-                | StaticType::Map { .. }
-                | StaticType::MinHeap(_)
-                | StaticType::MaxHeap(_)
-                | StaticType::Iterable(_)
+            StaticType::Tuple(_)
+                | StaticType::Named(
+                    TypeCtor::Option
+                        | TypeCtor::List
+                        | TypeCtor::Deque
+                        | TypeCtor::Map
+                        | TypeCtor::MinHeap
+                        | TypeCtor::MaxHeap
+                        | TypeCtor::Iterable,
+                    _
+                )
         );
         let cache_key = match self {
             Self::Object(object) if looks_inside => {
@@ -523,23 +526,23 @@ impl Value {
         // before its result is stored.
         let result = match target {
             target if target.is_unknown() => true,
-            StaticType::Option(inner) => match self {
+            StaticType::Named(TypeCtor::Option, inner) => match self {
                 Self::None => true,
                 Self::Object(object) => match object.as_ref() {
-                    Object::Some(value) => value.conforms_to_cached(inner, cache),
+                    Object::Some(value) => value.conforms_to_cached(&inner[0], cache),
                     _ => false,
                 },
                 _ => false,
             },
-            StaticType::List(element) => matches!(
+            StaticType::Named(TypeCtor::List, element) => matches!(
                 self,
                 Self::Object(object) if matches!(object.as_ref(), Object::List(values)
-                    if values.borrow().iter().all(|value| value.conforms_to_cached(element, cache)))
+                    if values.borrow().iter().all(|value| value.conforms_to_cached(&element[0], cache)))
             ),
-            StaticType::Deque(element) => matches!(
+            StaticType::Named(TypeCtor::Deque, element) => matches!(
                 self,
                 Self::Object(object) if matches!(object.as_ref(), Object::Deque(values)
-                    if values.borrow().iter().all(|value| value.conforms_to_cached(element, cache)))
+                    if values.borrow().iter().all(|value| value.conforms_to_cached(&element[0], cache)))
             ),
             StaticType::Tuple(elements) => matches!(
                 self,
@@ -547,9 +550,10 @@ impl Value {
                     if values.len() == elements.len()
                         && values.iter().zip(elements).all(|(value, element)| value.conforms_to_cached(element, cache)))
             ),
-            StaticType::Map { key, value } => match self {
+            StaticType::Named(TypeCtor::Map, pair) => match self {
                 Self::Object(object) => match object.as_ref() {
                     Object::Map { entries, default } => {
+                        let (key, value) = (&pair[0], &pair[1]);
                         // A missing-key lookup inserts the default, or what
                         // calling it makes, so that has to conform to the
                         // value type as well: a function default's own type
@@ -562,7 +566,7 @@ impl Value {
                             Some(MapDefault::Make(function)) => {
                                 function.fit(&StaticType::Function {
                                     parameters: Some(Vec::new()),
-                                    return_type: value.clone(),
+                                    return_type: Box::new(value.clone()),
                                 }) == FunctionFit::Proven
                             }
                         };
@@ -576,63 +580,64 @@ impl Value {
                 },
                 _ => false,
             },
-            StaticType::MinHeap(element) => matches!(
+            StaticType::Named(TypeCtor::MinHeap, element) => matches!(
                 self,
                 Self::Object(object) if matches!(object.as_ref(), Object::MinHeap(values)
-                    if values.borrow().iter().all(|Reverse(OrdValue(value))| value.conforms_to_cached(element, cache)))
+                    if values.borrow().iter().all(|Reverse(OrdValue(value))| value.conforms_to_cached(&element[0], cache)))
             ),
-            StaticType::MaxHeap(element) => matches!(
+            StaticType::Named(TypeCtor::MaxHeap, element) => matches!(
                 self,
                 Self::Object(object) if matches!(object.as_ref(), Object::MaxHeap(values)
-                    if values.borrow().iter().all(|OrdValue(value)| value.conforms_to_cached(element, cache)))
+                    if values.borrow().iter().all(|OrdValue(value)| value.conforms_to_cached(&element[0], cache)))
             ),
-            StaticType::Iterable(element) => match self {
-                Self::Object(object) => match object.as_ref() {
-                    Object::List(values) => values
-                        .borrow()
-                        .iter()
-                        .all(|value| value.conforms_to_cached(element, cache)),
-                    Object::Tuple(values) => values
-                        .iter()
-                        .all(|value| value.conforms_to_cached(element, cache)),
-                    Object::Deque(values) => values
-                        .borrow()
-                        .iter()
-                        .all(|value| value.conforms_to_cached(element, cache)),
-                    Object::String(_) => StaticType::String.fits(element),
-                    Object::Range(_) | Object::RangeFrom(_) => StaticType::Int.fits(element),
-                    Object::Map { entries, .. } => {
-                        entries
+            StaticType::Named(TypeCtor::Iterable, element) => {
+                let element = &element[0];
+                match self {
+                    Self::Object(object) => match object.as_ref() {
+                        Object::List(values) => values
                             .borrow()
                             .iter()
-                            .all(|(key, value)| match element.as_ref() {
+                            .all(|value| value.conforms_to_cached(element, cache)),
+                        Object::Tuple(values) => values
+                            .iter()
+                            .all(|value| value.conforms_to_cached(element, cache)),
+                        Object::Deque(values) => values
+                            .borrow()
+                            .iter()
+                            .all(|value| value.conforms_to_cached(element, cache)),
+                        Object::String(_) => StaticType::string().fits(element),
+                        Object::Range(_) | Object::RangeFrom(_) => StaticType::int().fits(element),
+                        Object::Map { entries, .. } => {
+                            entries.borrow().iter().all(|(key, value)| match element {
                                 StaticType::Any => true,
                                 StaticType::Tuple(elements) if elements.len() == 2 => {
                                     key.conforms_to_cached(&elements[0], cache)
                                         && value.conforms_to_cached(&elements[1], cache)
                                 }
-                                StaticType::Iterable(inner) => {
-                                    key.conforms_to_cached(inner, cache)
-                                        && value.conforms_to_cached(inner, cache)
+                                StaticType::Named(TypeCtor::Iterable, inner) => {
+                                    key.conforms_to_cached(&inner[0], cache)
+                                        && value.conforms_to_cached(&inner[0], cache)
                                 }
                                 _ => false,
                             })
-                    }
-                    Object::MinHeap(values) => values
-                        .borrow()
-                        .iter()
-                        .all(|Reverse(OrdValue(value))| value.conforms_to_cached(element, cache)),
-                    Object::MaxHeap(values) => values
-                        .borrow()
-                        .iter()
-                        .all(|OrdValue(value)| value.conforms_to_cached(element, cache)),
+                        }
+                        Object::MinHeap(values) => {
+                            values.borrow().iter().all(|Reverse(OrdValue(value))| {
+                                value.conforms_to_cached(element, cache)
+                            })
+                        }
+                        Object::MaxHeap(values) => values
+                            .borrow()
+                            .iter()
+                            .all(|OrdValue(value)| value.conforms_to_cached(element, cache)),
+                        _ => false,
+                    },
                     _ => false,
-                },
-                _ => false,
-            },
+                }
+            }
             // What a lazy sequence gives can't be known without making it.
-            StaticType::Lazy(element) => {
-                matches!(element.as_ref(), StaticType::Any)
+            StaticType::Named(TypeCtor::Lazy, element) => {
+                matches!(element[0], StaticType::Any)
                     && matches!(self, Self::Object(object) if matches!(object.as_ref(), Object::Lazy(_)))
             }
             // The remaining targets are non-container types (Never, Bool,
@@ -715,12 +720,13 @@ impl Object {
     /// name.
     fn unshared_copy(&self, target: &StaticType, copies: &mut UnsharedCopies) -> Option<Self> {
         let only_around_a_copy = match (target, self) {
-            (StaticType::List(_), Self::List(_))
-            | (StaticType::Deque(_), Self::Deque(_))
-            | (StaticType::MinHeap(_), Self::MinHeap(_))
-            | (StaticType::MaxHeap(_), Self::MaxHeap(_))
-            | (StaticType::Map { .. }, Self::Map { .. }) => false,
-            (StaticType::Tuple(_), Self::Tuple(_)) | (StaticType::Option(_), Self::Some(_)) => true,
+            (StaticType::Named(TypeCtor::List, _), Self::List(_))
+            | (StaticType::Named(TypeCtor::Deque, _), Self::Deque(_))
+            | (StaticType::Named(TypeCtor::MinHeap, _), Self::MinHeap(_))
+            | (StaticType::Named(TypeCtor::MaxHeap, _), Self::MaxHeap(_))
+            | (StaticType::Named(TypeCtor::Map, _), Self::Map { .. }) => false,
+            (StaticType::Tuple(_), Self::Tuple(_))
+            | (StaticType::Named(TypeCtor::Option, _), Self::Some(_)) => true,
             _ => return None,
         };
         let mut copy = self.clone();
@@ -733,38 +739,39 @@ impl Object {
     /// them.
     fn unshare_contents(&mut self, target: &StaticType, copies: &mut UnsharedCopies) -> bool {
         match (target, self) {
-            (StaticType::List(element), Self::List(values)) => {
-                unshare_all(values.get_mut(), element, copies)
+            (StaticType::Named(TypeCtor::List, element), Self::List(values)) => {
+                unshare_all(values.get_mut(), &element[0], copies)
             }
-            (StaticType::Deque(element), Self::Deque(values)) => {
-                unshare_all(values.get_mut(), element, copies)
+            (StaticType::Named(TypeCtor::Deque, element), Self::Deque(values)) => {
+                unshare_all(values.get_mut(), &element[0], copies)
             }
-            (StaticType::MinHeap(element), Self::MinHeap(heap))
-                if element.holds_a_mutable_container() =>
+            (StaticType::Named(TypeCtor::MinHeap, element), Self::MinHeap(heap))
+                if element[0].holds_a_mutable_container() =>
             {
                 // A copy is equal to what it copies, so the order holds.
                 let mut values = std::mem::take(heap.get_mut()).into_vec();
                 let replaced = unshare_all(
                     values.iter_mut().map(|Reverse(OrdValue(value))| value),
-                    element,
+                    &element[0],
                     copies,
                 );
                 *heap.get_mut() = BinaryHeap::from(values);
                 replaced
             }
-            (StaticType::MaxHeap(element), Self::MaxHeap(heap))
-                if element.holds_a_mutable_container() =>
+            (StaticType::Named(TypeCtor::MaxHeap, element), Self::MaxHeap(heap))
+                if element[0].holds_a_mutable_container() =>
             {
                 let mut values = std::mem::take(heap.get_mut()).into_vec();
                 let replaced = unshare_all(
                     values.iter_mut().map(|OrdValue(value)| value),
-                    element,
+                    &element[0],
                     copies,
                 );
                 *heap.get_mut() = BinaryHeap::from(values);
                 replaced
             }
-            (StaticType::Map { key, value }, Self::Map { entries, default }) => {
+            (StaticType::Named(TypeCtor::Map, pair), Self::Map { entries, default }) => {
+                let (key, value) = (&pair[0], &pair[1]);
                 let entries = entries.get_mut();
                 let mut replaced = match default {
                     Some(MapDefault::Value(default)) => default.unshare_with(value, copies),
@@ -792,7 +799,9 @@ impl Object {
                 .fold(false, |replaced, (element, value)| {
                     value.unshare_with(element, copies) | replaced
                 }),
-            (StaticType::Option(inner), Self::Some(value)) => value.unshare_with(inner, copies),
+            (StaticType::Named(TypeCtor::Option, inner), Self::Some(value)) => {
+                value.unshare_with(&inner[0], copies)
+            }
             _ => false,
         }
     }
@@ -923,18 +932,18 @@ impl Object {
         match self {
             Self::Some(inner) => {
                 if depth == 0 {
-                    return StaticType::Option(Box::new(StaticType::Any));
+                    return StaticType::option(StaticType::Any);
                 }
-                StaticType::Option(Box::new(inner.static_type_with_budget(depth - 1, budget)))
+                StaticType::option(inner.static_type_with_budget(depth - 1, budget))
             }
-            Self::String(_) => StaticType::String,
+            Self::String(_) => StaticType::string(),
             Self::List(elements) => {
                 if depth == 0 {
-                    return StaticType::List(Box::new(StaticType::Any));
+                    return StaticType::list(StaticType::Any);
                 }
                 let elements = elements.borrow();
                 let elem_type = bounded_element_type(elements.iter(), depth - 1, budget);
-                StaticType::List(Box::new(elem_type))
+                StaticType::list(elem_type)
             }
             Self::Tuple(elements) => {
                 if depth == 0 {
@@ -958,27 +967,18 @@ impl Object {
             }
             Self::Map { entries, .. } => {
                 if depth == 0 {
-                    return StaticType::Map {
-                        key: Box::new(StaticType::Any),
-                        value: Box::new(StaticType::Any),
-                    };
+                    return StaticType::map(StaticType::Any, StaticType::Any);
                 }
                 let entries = entries.borrow();
                 let mut key_type: Option<StaticType> = None;
                 let mut value_type: Option<StaticType> = None;
                 for (key, value) in entries.iter() {
                     if *budget == 0 {
-                        return StaticType::Map {
-                            key: Box::new(StaticType::Any),
-                            value: Box::new(StaticType::Any),
-                        };
+                        return StaticType::map(StaticType::Any, StaticType::Any);
                     }
                     let found_key = key.static_type_with_budget(depth - 1, budget);
                     if *budget == 0 {
-                        return StaticType::Map {
-                            key: Box::new(StaticType::Any),
-                            value: Box::new(StaticType::Any),
-                        };
+                        return StaticType::map(StaticType::Any, StaticType::Any);
                     }
                     let found_value = value.static_type_with_budget(depth - 1, budget);
                     key_type = Some(match key_type {
@@ -990,27 +990,27 @@ impl Object {
                         None => found_value,
                     });
                 }
-                StaticType::Map {
-                    key: Box::new(key_type.unwrap_or(StaticType::Any)),
-                    value: Box::new(value_type.unwrap_or(StaticType::Any)),
-                }
+                StaticType::map(
+                    key_type.unwrap_or(StaticType::Any),
+                    value_type.unwrap_or(StaticType::Any),
+                )
             }
             Self::Function(f) => f.static_type(),
-            Self::Lazy(_) => StaticType::Lazy(Box::new(StaticType::Any)),
+            Self::Lazy(_) => StaticType::lazy(StaticType::Any),
             // A cursor is never a program's value.
             Self::Cursor(_) | Self::LazyCursor(_) => StaticType::Any,
-            Self::Range(_) => StaticType::Range,
-            Self::RangeFrom(_) => StaticType::RangeFrom,
+            Self::Range(_) => StaticType::range(),
+            Self::RangeFrom(_) => StaticType::range_from(),
             Self::Deque(elements) => {
                 if depth == 0 {
-                    return StaticType::Deque(Box::new(StaticType::Any));
+                    return StaticType::deque(StaticType::Any);
                 }
                 let elements = elements.borrow();
                 let elem_type = bounded_element_type(elements.iter(), depth - 1, budget);
-                StaticType::Deque(Box::new(elem_type))
+                StaticType::deque(elem_type)
             }
-            Self::MinHeap(_) => StaticType::MinHeap(Box::new(StaticType::Any)),
-            Self::MaxHeap(_) => StaticType::MaxHeap(Box::new(StaticType::Any)),
+            Self::MinHeap(_) => StaticType::min_heap(StaticType::Any),
+            Self::MaxHeap(_) => StaticType::max_heap(StaticType::Any),
             Self::Struct { info, .. } => info.static_type(),
         }
     }
@@ -1570,9 +1570,7 @@ mod tests {
             .borrow_mut()
             .extend(std::iter::repeat_n(value.clone(), 100));
 
-        let target = StaticType::List(Box::new(StaticType::List(Box::new(StaticType::List(
-            Box::new(StaticType::Any),
-        )))));
+        let target = StaticType::list(StaticType::list(StaticType::list(StaticType::Any)));
         let mut cache = ConformanceCache::default();
 
         assert!(value.conforms_to_cached(&target, &mut cache));
@@ -1605,7 +1603,7 @@ mod tests {
     }
 
     fn list_of(element: StaticType) -> StaticType {
-        StaticType::List(Box::new(element))
+        StaticType::list(element)
     }
 
     fn cast(value: Value, target: &StaticType) -> Value {
@@ -1626,7 +1624,7 @@ mod tests {
     fn a_cast_keeps_a_list_nothing_else_holds() {
         let fresh = Value::list(vec![Value::Int(1)]);
         let before = address(&fresh);
-        let cast = cast(fresh, &list_of(StaticType::Int));
+        let cast = cast(fresh, &list_of(StaticType::int()));
         assert_eq!(address(&cast), before);
     }
 
@@ -1636,7 +1634,7 @@ mod tests {
         let outer = Value::list(vec![held.clone(), Value::list(Vec::new())]);
         let before = address(&outer);
         let fresh = address(&elements(&outer)[1]);
-        let cast = cast(outer, &list_of(list_of(StaticType::Int)));
+        let cast = cast(outer, &list_of(list_of(StaticType::int())));
         assert_eq!(address(&cast), before);
         assert!(!same(&elements(&cast)[0], &held));
         assert_eq!(address(&elements(&cast)[1]), fresh);
@@ -1654,8 +1652,8 @@ mod tests {
     #[test]
     fn a_cast_rebuilds_a_shared_tuple_only_around_a_copy() {
         let target = StaticType::Tuple(vec![
-            StaticType::Int,
-            StaticType::Option(Box::new(list_of(StaticType::Int))),
+            StaticType::int(),
+            StaticType::option(list_of(StaticType::int())),
         ]);
 
         let list = Value::list(vec![Value::Int(2)]);
@@ -1676,7 +1674,7 @@ mod tests {
     #[test]
     fn a_cast_to_a_type_without_a_container_copies_nothing() {
         let pair = Value::tuple(vec![Value::Int(1), Value::string("a")]);
-        let target = StaticType::Tuple(vec![StaticType::Int, StaticType::String]);
+        let target = StaticType::Tuple(vec![StaticType::int(), StaticType::string()]);
         assert!(same(&cast(pair.clone(), &target), &pair));
 
         let list = Value::list(vec![Value::Int(1)]);

@@ -4,7 +4,7 @@ use super::bounds::{Bound, Bounds, Held, Literals, takes_a_number};
 use super::store::LeftBody;
 use super::{TypeVars, Unshared};
 use ndc_core::collections::{HashMap, HashSet};
-use ndc_core::{StaticType, TypeVar};
+use ndc_core::{StaticType, TypeCtor, TypeVar};
 use ndc_lexer::Span;
 
 /// Which of the listed literals' types a walk looks at.
@@ -157,7 +157,7 @@ impl TypeVars {
             .iter()
             .map(|bound| match bound {
                 Bound::Holds(typ, _, span) => (typ.clone(), *span),
-                Bound::Number(_, span) => (StaticType::Int, *span),
+                Bound::Number(_, span) => (StaticType::int(), *span),
             })
             .collect()
     }
@@ -359,7 +359,7 @@ impl TypeVars {
         for bound in bounds {
             let held = match bound {
                 Bound::Number(..) => {
-                    for number in [StaticType::Int, StaticType::Float, StaticType::Number] {
+                    for number in [StaticType::int(), StaticType::float(), StaticType::number()] {
                         if seen.insert(number.clone()) {
                             defaults.push(number);
                         }
@@ -493,7 +493,10 @@ impl TypeVars {
         !numbers
             || matches!(
                 known,
-                None | Some(StaticType::Int | StaticType::Float | StaticType::Number)
+                None | Some(StaticType::Named(
+                    TypeCtor::Int | TypeCtor::Float | TypeCtor::Number,
+                    _
+                ))
             )
     }
 
@@ -565,7 +568,7 @@ impl TypeVars {
     /// if nothing said otherwise, as far as that's known.
     pub(crate) fn preview(&self, var: TypeVar) -> StaticType {
         if self.is_number(var) {
-            return StaticType::Int;
+            return StaticType::int();
         }
         let mut held = Vec::new();
         for bound in self.bounds[var.0 as usize].iter() {

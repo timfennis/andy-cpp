@@ -12,7 +12,7 @@ use crate::types::{Listed, TypeVars};
 use itertools::Itertools;
 use ndc_analysis::Binding;
 use ndc_core::collections::HashSet;
-use ndc_core::{NodeId, StaticType, TypeVar};
+use ndc_core::{NamedType, NodeId, StaticType, TypeCtor, TypeVar};
 use ndc_lexer::Span;
 use ndc_resolver::{Candidates, SymbolId};
 use std::borrow::Cow;
@@ -549,9 +549,7 @@ impl Analyser {
                 None
             }
             value => {
-                let parts = value
-                    .unpack()
-                    .map(|parts| parts.take(count).cloned().collect::<Vec<_>>());
+                let parts = value.unpack(count);
                 if parts.is_none() {
                     self.emit(AnalysisError::unable_to_unpack_type(value, span));
                 }
@@ -1422,8 +1420,10 @@ impl Analyser {
         };
         match self.vars.resolve(index) {
             StaticType::Var(_) => None,
-            StaticType::Int if elements.iter().any(StaticType::has_vars) => None,
-            StaticType::Int => Some(match elements.split_first() {
+            StaticType::Named(TypeCtor::Int, _) if elements.iter().any(StaticType::has_vars) => {
+                None
+            }
+            StaticType::Named(TypeCtor::Int, _) => Some(match elements.split_first() {
                 Some((first, rest)) if rest.iter().all(|element| element == first) => first.clone(),
                 _ => StaticType::Any,
             }),
@@ -1466,9 +1466,9 @@ impl Analyser {
                 .ok()
                 .and_then(|position| elements.get(position))
                 .cloned();
-            let indexed = vec![arguments[0].clone(), StaticType::Int];
+            let indexed = vec![arguments[0].clone(), StaticType::int()];
             if let [_, index_type] = &arguments[..] {
-                self.vars.bind_argument(&StaticType::Int, index_type);
+                self.vars.bind_argument(&StaticType::int(), index_type);
             }
             if !(element.is_some() && self.index_tuple(call, &indexed))
                 && !self.index_any(call, &indexed)
@@ -1744,7 +1744,7 @@ impl Analyser {
         let number = |typ: &StaticType| {
             matches!(
                 typ,
-                StaticType::Int | StaticType::Float | StaticType::Number
+                StaticType::Named(TypeCtor::Int | TypeCtor::Float | TypeCtor::Number, _)
             )
         };
         match arguments {
@@ -2059,7 +2059,9 @@ impl Analyser {
                     .iter()
                     .zip(arguments)
                     .all(|(parameter, argument)| match parameter {
-                        StaticType::Iterable(_) => !self.vars.waits_to_iterate(argument),
+                        StaticType::Named(TypeCtor::Iterable, _) => {
+                            !self.vars.waits_to_iterate(argument)
+                        }
                         _ => self.lengths_known(parameter, argument),
                     })
             })
@@ -2574,8 +2576,10 @@ impl Analyser {
             .zip(arguments)
             .enumerate()
             .filter(|(_, (parameter, argument))| {
-                matches!(self.vars.resolve(parameter), StaticType::Iterable(_))
-                    && self.vars.resolve(argument).is_set()
+                matches!(
+                    self.vars.resolve(parameter),
+                    StaticType::Named(TypeCtor::Iterable, _)
+                ) && self.vars.resolve(argument).is_set()
             })
             .map(|(position, _)| position)
             .collect()
@@ -2625,8 +2629,8 @@ impl Analyser {
             .filter_map(|(position, (parameter, argument))| {
                 let (element, sequence, position) =
                     match (self.vars.resolve(parameter), self.vars.resolve(argument)) {
-                        (StaticType::Iterable(element), sequence) => {
-                            (*element, sequence, Some(position))
+                        (StaticType::Named(TypeCtor::Iterable, element), sequence) => {
+                            (element[0].clone(), sequence, Some(position))
                         }
                         (
                             StaticType::Function { return_type, .. },
@@ -2635,7 +2639,9 @@ impl Analyser {
                                 ..
                             },
                         ) => match *return_type {
-                            StaticType::Iterable(element) => (*element, *returns, None),
+                            StaticType::Named(TypeCtor::Iterable, element) => {
+                                (element[0].clone(), *returns, None)
+                            }
                             _ => return None,
                         },
                         _ => return None,
@@ -2647,7 +2653,7 @@ impl Analyser {
                     // So does a tuple whose elements aren't known yet, as
                     // `(x, x)` in `[0].flat_map(fn(_) => (x, x))`, and a map
                     // whose values aren't, which may be a set.
-                    StaticType::Tuple(_) | StaticType::Map { .. }
+                    StaticType::Tuple(_) | StaticType::Named(TypeCtor::Map, _)
                         if self.vars.waits_to_iterate(&sequence) =>
                     {
                         Some((sequence, element, position))
@@ -2821,9 +2827,9 @@ impl Analyser {
             .map(|parameter| {
                 // While the body is checked, a type parameter is a variable,
                 // known by the name it's declared with.
-                self.type_parameter_vars
+                self.type_names
                     .iter()
-                    .find(|(_, var)| *var == parameter)
+                    .find(|(_, named)| matches!(named, NamedType::Type(var) if var == parameter))
                     .map_or_else(
                         || self.vars.shown(parameter).to_string(),
                         |(&declared, _)| self.resolver.symbol_name(declared).to_string(),
@@ -3006,13 +3012,14 @@ impl Analyser {
                 // them for a slice like `xs[0..2]`.
                 [container, index, value]
                     if let Some(element) = container.index_element_type()
-                        && let expected = if !matches!(container, StaticType::Map { .. })
-                            && Self::index_type_is_slice(index)
-                        {
-                            StaticType::List(Box::new(element))
-                        } else {
-                            element
-                        }
+                        && let expected =
+                            if !matches!(container, StaticType::Named(TypeCtor::Map, _))
+                                && Self::index_type_is_slice(index)
+                            {
+                                StaticType::list(element)
+                            } else {
+                                element
+                            }
                         && self.call_fits(
                             call,
                             &[container.clone(), index.clone(), expected.clone()],

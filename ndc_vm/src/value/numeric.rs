@@ -21,9 +21,9 @@ impl NumericMode {
 
     pub fn static_type(self) -> StaticType {
         match self {
-            Self::Int => StaticType::Int,
-            Self::Float => StaticType::Float,
-            Self::Number => StaticType::Number,
+            Self::Int => StaticType::int(),
+            Self::Float => StaticType::float(),
+            Self::Number => StaticType::number(),
         }
     }
 

@@ -146,7 +146,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     let #temp = #raw.to_number().ok_or_else(|| #err)?;
                 },
                 pass: quote! { #temp },
-                static_type: quote! { ndc_core::StaticType::Number },
+                static_type: quote! { ndc_core::StaticType::number() },
                 borrow: Borrow::None,
             }
         }
@@ -158,7 +158,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     let #temp = #raw.as_number().ok_or_else(|| #err)?;
                 },
                 pass: quote! { #temp },
-                static_type: quote! { ndc_core::StaticType::Number },
+                static_type: quote! { ndc_core::StaticType::number() },
                 borrow: Borrow::None,
             }
         }
@@ -173,7 +173,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     let #temp = *#temp;
                 },
                 pass: quote! { #temp },
-                static_type: quote! { ndc_core::StaticType::Float },
+                static_type: quote! { ndc_core::StaticType::float() },
                 borrow: Borrow::None,
             }
         }
@@ -188,7 +188,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     let #temp = *#temp;
                 },
                 pass: quote! { #temp },
-                static_type: quote! { ndc_core::StaticType::Bool },
+                static_type: quote! { ndc_core::StaticType::bool() },
                 borrow: Borrow::None,
             }
         }
@@ -212,7 +212,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     };
                 },
                 pass,
-                static_type: quote! { ndc_core::StaticType::String },
+                static_type: quote! { ndc_core::StaticType::string() },
                 borrow: Borrow::None,
             }
         }
@@ -227,7 +227,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     };
                 },
                 pass: quote! { #temp },
-                static_type: quote! { ndc_core::StaticType::Int },
+                static_type: quote! { ndc_core::StaticType::int() },
                 borrow: Borrow::None,
             }
         }
@@ -247,7 +247,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     };
                 },
                 pass: quote! { #temp },
-                static_type: quote! { ndc_core::StaticType::Int },
+                static_type: quote! { ndc_core::StaticType::int() },
                 borrow: Borrow::None,
             }
         }
@@ -262,7 +262,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     };
                 },
                 pass: quote! { &#temp },
-                static_type: quote! { ndc_core::StaticType::Int },
+                static_type: quote! { ndc_core::StaticType::int() },
                 borrow: Borrow::None,
             }
         }
@@ -277,7 +277,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     };
                 },
                 pass: quote! { &#temp },
-                static_type: quote! { ndc_core::StaticType::Number },
+                static_type: quote! { ndc_core::StaticType::number() },
                 borrow: Borrow::None,
             }
         }
@@ -292,7 +292,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     };
                 },
                 pass: quote! { #temp },
-                static_type: quote! { ndc_core::StaticType::Number },
+                static_type: quote! { ndc_core::StaticType::number() },
                 borrow: Borrow::None,
             }
         }
@@ -313,7 +313,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                     let mut #guard = #rc.try_borrow_mut().map_err(|_| #in_use)?;
                 },
                 pass: quote! { &mut *#guard },
-                static_type: quote! { ndc_core::StaticType::String },
+                static_type: quote! { ndc_core::StaticType::string() },
                 borrow: Borrow::Write,
             }
         }
@@ -323,7 +323,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
             "list",
             "List",
             true,
-            quote! { ndc_core::StaticType::List(Box::new(ndc_core::StaticType::Any)) },
+            quote! { ndc_core::StaticType::list(ndc_core::StaticType::Any) },
         ),
 
         NdcType::MutHashMap => {
@@ -343,10 +343,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                 },
                 pass: quote! { &mut *#guard },
                 static_type: quote! {
-                    ndc_core::StaticType::Map {
-                        key: Box::new(ndc_core::StaticType::Any),
-                        value: Box::new(ndc_core::StaticType::Any),
-                    }
+                    ndc_core::StaticType::map(ndc_core::StaticType::Any, ndc_core::StaticType::Any)
                 },
                 borrow: Borrow::Write,
             }
@@ -369,10 +366,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
                 },
                 pass,
                 static_type: quote! {
-                    ndc_core::StaticType::Map {
-                        key: Box::new(ndc_core::StaticType::Any),
-                        value: Box::new(ndc_core::StaticType::Any),
-                    }
+                    ndc_core::StaticType::map(ndc_core::StaticType::Any, ndc_core::StaticType::Any)
                 },
                 borrow: Borrow::Read,
             }
@@ -383,7 +377,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
             "min heap",
             "MinHeap",
             true,
-            quote! { ndc_core::StaticType::MinHeap(Box::new(ndc_core::StaticType::Any)) },
+            quote! { ndc_core::StaticType::min_heap(ndc_core::StaticType::Any) },
         ),
 
         NdcType::MutMaxHeap => refcell_collection_arg(
@@ -391,7 +385,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
             "max heap",
             "MaxHeap",
             true,
-            quote! { ndc_core::StaticType::MaxHeap(Box::new(ndc_core::StaticType::Any)) },
+            quote! { ndc_core::StaticType::max_heap(ndc_core::StaticType::Any) },
         ),
 
         NdcType::MutVecDeque => refcell_collection_arg(
@@ -399,7 +393,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
             "deque",
             "Deque",
             true,
-            quote! { ndc_core::StaticType::Deque(Box::new(ndc_core::StaticType::Any)) },
+            quote! { ndc_core::StaticType::deque(ndc_core::StaticType::Any) },
         ),
 
         NdcType::RefVecDeque => refcell_collection_arg(
@@ -407,7 +401,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
             "deque",
             "Deque",
             false,
-            quote! { ndc_core::StaticType::Deque(Box::new(ndc_core::StaticType::Any)) },
+            quote! { ndc_core::StaticType::deque(ndc_core::StaticType::Any) },
         ),
 
         NdcType::VmValue => VmInputArg {
@@ -425,7 +419,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
             },
             pass: quote! { #temp },
             static_type: quote! {
-                ndc_core::StaticType::Iterable(Box::new(ndc_core::StaticType::Any))
+                ndc_core::StaticType::iterable(ndc_core::StaticType::Any)
             },
             borrow: Borrow::None,
         },
@@ -437,7 +431,7 @@ pub fn try_vm_input(ty: &syn::Type, position: usize) -> Option<VmInputArg> {
             "list",
             "List",
             false,
-            quote! { ndc_core::StaticType::List(Box::new(ndc_core::StaticType::Any)) },
+            quote! { ndc_core::StaticType::list(ndc_core::StaticType::Any) },
         ),
 
         NdcType::MutVmCallable => {
@@ -528,31 +522,31 @@ fn vm_return_for_classified(ty: &syn::Type) -> Option<(TokenStream, TokenStream)
         NdcType::VmValue => Some((quote! { Ok(result) }, quote! { ndc_core::StaticType::Any })),
         NdcType::Number | NdcType::NumberRef => Some((
             quote! { Ok(ndc_vm::value::Value::number(result)) },
-            quote! { ndc_core::StaticType::Number },
+            quote! { ndc_core::StaticType::number() },
         )),
         NdcType::F64 => Some((
             quote! { Ok(ndc_vm::value::Value::Float(result)) },
-            quote! { ndc_core::StaticType::Float },
+            quote! { ndc_core::StaticType::float() },
         )),
         NdcType::Bool => Some((
             quote! { Ok(ndc_vm::value::Value::Bool(result)) },
-            quote! { ndc_core::StaticType::Bool },
+            quote! { ndc_core::StaticType::bool() },
         )),
         NdcType::StrRef => Some((
             quote! { Ok(ndc_vm::value::Value::string(result.to_owned())) },
-            quote! { ndc_core::StaticType::String },
+            quote! { ndc_core::StaticType::string() },
         )),
         NdcType::String => Some((
             quote! { Ok(ndc_vm::value::Value::string(result)) },
-            quote! { ndc_core::StaticType::String },
+            quote! { ndc_core::StaticType::string() },
         )),
         NdcType::I64 => Some((
             quote! { Ok(ndc_vm::value::Value::Int(result)) },
-            quote! { ndc_core::StaticType::Int },
+            quote! { ndc_core::StaticType::int() },
         )),
         NdcType::Usize => Some((
             quote! { Ok(ndc_vm::value::Value::Int(result as i64)) },
-            quote! { ndc_core::StaticType::Int },
+            quote! { ndc_core::StaticType::int() },
         )),
         NdcType::BigInt => Some((
             quote! {
@@ -560,7 +554,7 @@ fn vm_return_for_classified(ty: &syn::Type) -> Option<(TokenStream, TokenStream)
                     ndc_vm::value::AdvancedNumber::Int(result)
                 ))
             },
-            quote! { ndc_core::StaticType::Number },
+            quote! { ndc_core::StaticType::number() },
         )),
         NdcType::BigRational => Some((
             quote! {
@@ -568,7 +562,7 @@ fn vm_return_for_classified(ty: &syn::Type) -> Option<(TokenStream, TokenStream)
                     ndc_vm::value::AdvancedNumber::rational(result)
                 ))
             },
-            quote! { ndc_core::StaticType::Number },
+            quote! { ndc_core::StaticType::number() },
         )),
         // Input-only types — not valid as return types
         _ => None,

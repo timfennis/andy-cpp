@@ -1,4 +1,5 @@
 use crate::r#struct::StructId;
+use crate::type_constructor::TypeCtor;
 use itertools::Itertools;
 use std::fmt;
 
@@ -37,26 +38,14 @@ pub enum StaticType {
     /// `[Unknown]`, so which overload `pick([])` means isn't decided by
     /// it. Only the analyser makes it.
     Unknown,
-    Bool,
+    /// A type written by its name, as `Int` and `Option<Int>` are, or as a
+    /// list `[Int]` or a map `%{String: Int}`: its constructor and the type
+    /// arguments it's applied to, as many as it takes.
+    Named(TypeCtor, Box<[Self]>),
     Function {
         parameters: Option<Vec<Self>>,
         return_type: Box<Self>,
     },
-    Struct {
-        id: StructId,
-        name: Box<str>,
-    },
-    Option(Box<Self>),
-
-    // Numbers
-    Number,
-    Float,
-    Int,
-
-    // What a value of a kind of sequence iterates as, which only a parameter is: `[Int]` passes for an `Iterable<Int>`.
-    Iterable(Box<Self>),
-    List(Box<Self>),
-    String,
     Tuple(Vec<Self>),
     /// The elements of a tuple spread into a tuple, as `..R` is in
     /// `first<A, ..R>((A, ..R)) -> A`, where `R` is a tuple type: a
@@ -65,145 +54,100 @@ pub enum StaticType {
     /// signature. Once what it spreads is a known tuple, the tuple holding
     /// it has those elements in its place: see [`Self::replace`].
     Spread(Box<Self>),
-    Map {
-        key: Box<Self>,
-        value: Box<Self>,
-    },
-    /// A range with an end, `a..b` or `a..=b`: a value that iterates as its
-    /// `Int`s, every time it's iterated.
-    Range,
-    /// A range without an end, `a..`.
-    RangeFrom,
-    /// A lazy sequence: what `lazy(xs)` makes, and the functions that take
-    /// one give. It describes how to make its elements, which a `for` loop
-    /// or a function that takes a `Lazy` does each time it reads it. It
-    /// isn't an `Iterable<T>`: a function that takes one may not be able to
-    /// run the functions the sequence calls.
-    Lazy(Box<Self>),
-    MinHeap(Box<Self>),
-    MaxHeap(Box<Self>),
-    Deque(Box<Self>),
-}
-
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct StaticTypeConstructionError {
-    message: String,
-    help_text: String,
-}
-
-impl StaticTypeConstructionError {
-    fn new<M: Into<String>, H: Into<String>>(message: M, help_text: H) -> Self {
-        Self {
-            message: message.into(),
-            help_text: help_text.into(),
-        }
-    }
-
-    pub fn help_text(&self) -> &str {
-        &self.help_text
-    }
-}
-
-impl fmt::Display for StaticTypeConstructionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.message.fmt(f)
-    }
 }
 
 impl StaticType {
-    /// Every type name recognised by [`StaticType::from_name_and_args`].
-    /// Must stay in sync with its match arms; the unit test
-    /// `builtin_type_names_are_constructible` guards this.
-    pub const BUILTIN_TYPE_NAMES: &'static [&'static str] = &[
-        "Any",
-        "Never",
-        "Bool",
-        "Number",
-        "Float",
-        "Int",
-        "String",
-        "Option",
-        "Iterable",
-        "Range",
-        "RangeFrom",
-        "Lazy",
-        "MinHeap",
-        "MaxHeap",
-        "Deque",
-    ];
-
-    pub fn from_name_and_args(
-        name: &str,
-        args: Vec<Self>,
-    ) -> Result<Self, StaticTypeConstructionError> {
-        match name {
-            "Any" => Self::require_no_args(name, &args).map(|_| Self::Any),
-            "Never" => Self::require_no_args(name, &args).map(|_| Self::Never),
-            "Bool" => Self::require_no_args(name, &args).map(|_| Self::Bool),
-            "Number" => Self::require_no_args(name, &args).map(|_| Self::Number),
-            "Float" => Self::require_no_args(name, &args).map(|_| Self::Float),
-            "Int" => Self::require_no_args(name, &args).map(|_| Self::Int),
-            "String" => Self::require_no_args(name, &args).map(|_| Self::String),
-            "Range" => Self::require_no_args(name, &args).map(|_| Self::Range),
-            "RangeFrom" => Self::require_no_args(name, &args).map(|_| Self::RangeFrom),
-            "Option" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::Option(Box::new(elem)))
-            }
-            "Iterable" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::Iterable(Box::new(elem)))
-            }
-            "Iterator" => Err(StaticTypeConstructionError::new(
-                "unknown type `Iterator`",
-                "`enumerate`, `take` and the like give a list, and `xs.lazy` gives a `Lazy<T>`, which makes its elements as it's read.",
-            )),
-            "Lazy" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::Lazy(Box::new(elem)))
-            }
-            "MinHeap" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::MinHeap(Box::new(elem)))
-            }
-            "MaxHeap" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::MaxHeap(Box::new(elem)))
-            }
-            "Deque" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::Deque(Box::new(elem)))
-            }
-            _ => Err(StaticTypeConstructionError::new(
-                format!("unknown type `{name}`"),
-                "Use a valid type name in this annotation.",
-            )),
-        }
+    /// `ctor` applied to no type arguments.
+    fn plain(ctor: TypeCtor) -> Self {
+        Self::Named(ctor, Box::default())
     }
 
-    fn require_no_args(name: &str, args: &[Self]) -> Result<(), StaticTypeConstructionError> {
-        if args.is_empty() {
-            Ok(())
-        } else {
-            Err(StaticTypeConstructionError::new(
-                format!("type `{name}` does not take generic arguments"),
-                format!("Remove the generic arguments from `{name}`."),
-            ))
-        }
+    /// `ctor` applied to the one type argument `argument`.
+    fn around(ctor: TypeCtor, argument: Self) -> Self {
+        Self::Named(ctor, Box::new([argument]))
     }
 
-    fn require_exactly_one_arg(
-        name: &str,
-        args: Vec<Self>,
-    ) -> Result<Self, StaticTypeConstructionError> {
-        let [arg] = Self::require_exactly_n_args(name, args)?;
-        Ok(arg)
+    #[must_use]
+    pub fn bool() -> Self {
+        Self::plain(TypeCtor::Bool)
     }
 
-    fn require_exactly_n_args<const N: usize>(
-        name: &str,
-        args: Vec<Self>,
-    ) -> Result<[Self; N], StaticTypeConstructionError> {
-        args.try_into().map_err(|_err: Vec<Self>| {
-            StaticTypeConstructionError::new(
-                format!("type `{name}` expects exactly {N} generic arguments"),
-                format!("Use `{name}<...>` with {N} type arguments."),
-            )
-        })
+    #[must_use]
+    pub fn number() -> Self {
+        Self::plain(TypeCtor::Number)
+    }
+
+    #[must_use]
+    pub fn float() -> Self {
+        Self::plain(TypeCtor::Float)
+    }
+
+    #[must_use]
+    pub fn int() -> Self {
+        Self::plain(TypeCtor::Int)
+    }
+
+    #[must_use]
+    pub fn string() -> Self {
+        Self::plain(TypeCtor::String)
+    }
+
+    #[must_use]
+    pub fn range() -> Self {
+        Self::plain(TypeCtor::Range)
+    }
+
+    #[must_use]
+    pub fn range_from() -> Self {
+        Self::plain(TypeCtor::RangeFrom)
+    }
+
+    #[must_use]
+    pub fn option(value: Self) -> Self {
+        Self::around(TypeCtor::Option, value)
+    }
+
+    #[must_use]
+    pub fn iterable(element: Self) -> Self {
+        Self::around(TypeCtor::Iterable, element)
+    }
+
+    /// `[element]`.
+    #[must_use]
+    pub fn list(element: Self) -> Self {
+        Self::around(TypeCtor::List, element)
+    }
+
+    #[must_use]
+    pub fn lazy(element: Self) -> Self {
+        Self::around(TypeCtor::Lazy, element)
+    }
+
+    #[must_use]
+    pub fn min_heap(element: Self) -> Self {
+        Self::around(TypeCtor::MinHeap, element)
+    }
+
+    #[must_use]
+    pub fn max_heap(element: Self) -> Self {
+        Self::around(TypeCtor::MaxHeap, element)
+    }
+
+    #[must_use]
+    pub fn deque(element: Self) -> Self {
+        Self::around(TypeCtor::Deque, element)
+    }
+
+    /// `%{key: value}`.
+    #[must_use]
+    pub fn map(key: Self, value: Self) -> Self {
+        Self::Named(TypeCtor::Map, Box::new([key, value]))
+    }
+
+    /// The struct `name`, which the registry knows as `id`.
+    #[must_use]
+    pub fn structure(id: StructId, name: Box<str>) -> Self {
+        Self::plain(TypeCtor::Struct { id, name })
     }
 
     /// The type a value of either type has: the type itself when both are
@@ -232,19 +176,22 @@ impl StaticType {
 
     /// Checks if a type is a sequence-like type.
     fn is_sequence(ty: &Self) -> bool {
-        matches!(
-            ty,
-            Self::Iterable(_)
-                | Self::List(_)
-                | Self::String
-                | Self::Tuple(_)
-                | Self::Map { .. }
-                | Self::Range
-                | Self::RangeFrom
-                | Self::MinHeap(_)
-                | Self::MaxHeap(_)
-                | Self::Deque(_)
-        )
+        match ty {
+            Self::Tuple(_) => true,
+            Self::Named(ctor, _) => matches!(
+                ctor,
+                TypeCtor::Iterable
+                    | TypeCtor::List
+                    | TypeCtor::String
+                    | TypeCtor::Map
+                    | TypeCtor::Range
+                    | TypeCtor::RangeFrom
+                    | TypeCtor::MinHeap
+                    | TypeCtor::MaxHeap
+                    | TypeCtor::Deque
+            ),
+            _ => false,
+        }
     }
 
     /// Gets the element type when treating a type as a sequence.
@@ -256,20 +203,25 @@ impl StaticType {
     /// - `%{K}`, a set, which is a `%{K: ()}` → `K`
     pub fn sequence_element_type(&self) -> Option<Self> {
         match self {
-            Self::Iterable(t)
-            | Self::List(t)
-            | Self::Lazy(t)
-            | Self::MinHeap(t)
-            | Self::MaxHeap(t)
-            | Self::Deque(t) => Some(t.as_ref().clone()),
-            Self::String => Some(Self::String),
-            Self::Range | Self::RangeFrom => Some(Self::Int),
+            Self::Named(ctor, arguments) => match (ctor, &arguments[..]) {
+                (
+                    TypeCtor::Iterable
+                    | TypeCtor::List
+                    | TypeCtor::Lazy
+                    | TypeCtor::MinHeap
+                    | TypeCtor::MaxHeap
+                    | TypeCtor::Deque,
+                    [element],
+                ) => Some(element.clone()),
+                (TypeCtor::String, []) => Some(Self::string()),
+                (TypeCtor::Range | TypeCtor::RangeFrom, []) => Some(Self::int()),
+                (TypeCtor::Map, [key, _]) if self.is_set() => Some(key.clone()),
+                (TypeCtor::Map, [key, value]) => {
+                    Some(Self::Tuple(vec![key.clone(), value.clone()]))
+                }
+                _ => None,
+            },
             Self::Tuple(elems) => Some(Self::compute_tuple_element_type(elems)),
-            Self::Map { key, .. } if self.is_set() => Some(key.as_ref().clone()),
-            Self::Map { key, value } => Some(Self::Tuple(vec![
-                key.as_ref().clone(),
-                value.as_ref().clone(),
-            ])),
             Self::Error => Some(Self::Error),
             unknown if unknown.is_unknown() => Some(Self::Any),
             _ => None,
@@ -331,19 +283,15 @@ impl StaticType {
         let matches = |a: &Self, p: &Self| a.matches(p, unknowns_match, false);
         match (self, parameter) {
             (Self::Never, _) => true,
-            (Self::Iterable(a), Self::Iterable(p)) => a.fits(p) || matches(a, p),
-            (argument, Self::Iterable(p)) if Self::is_sequence(argument) => {
+            (argument, Self::Named(TypeCtor::Iterable, p)) if Self::is_sequence(argument) => {
                 let element = argument
                     .sequence_element_type()
                     .expect("a sequence has elements");
-                element.fits(p) || matches(&element, p)
+                element.fits(&p[0]) || matches(&element, &p[0])
             }
-            (Self::Option(a), Self::Option(p))
-            | (Self::List(a), Self::List(p))
-            | (Self::Lazy(a), Self::Lazy(p))
-            | (Self::MinHeap(a), Self::MinHeap(p))
-            | (Self::MaxHeap(a), Self::MaxHeap(p))
-            | (Self::Deque(a), Self::Deque(p)) => matches(a, p),
+            (Self::Named(a_ctor, a), Self::Named(p_ctor, p)) if a_ctor == p_ctor => {
+                a.iter().zip(p).all(|(a, p)| matches(a, p))
+            }
             (Self::Tuple(a), Self::Tuple(p)) => match Self::split_spread(p) {
                 // What's spread is a type parameter, which any elements are.
                 Some((prefix, _, suffix)) => {
@@ -356,9 +304,6 @@ impl StaticType {
                 }
                 None => a.len() == p.len() && a.iter().zip(p).all(|(a, p)| matches(a, p)),
             },
-            (Self::Map { key: ak, value: av }, Self::Map { key: pk, value: pv }) => {
-                matches(ak, pk) && matches(av, pv)
-            }
             (
                 Self::Function {
                     parameters: a,
@@ -432,13 +377,10 @@ impl StaticType {
                     .map(|parameters| parameters.iter().map(|p| p.replace(replace)).collect()),
                 return_type: map(return_type),
             },
-            Self::Option(t) => Self::Option(map(t)),
-            Self::Iterable(t) => Self::Iterable(map(t)),
-            Self::List(t) => Self::List(map(t)),
-            Self::Lazy(t) => Self::Lazy(map(t)),
-            Self::MinHeap(t) => Self::MinHeap(map(t)),
-            Self::MaxHeap(t) => Self::MaxHeap(map(t)),
-            Self::Deque(t) => Self::Deque(map(t)),
+            Self::Named(ctor, arguments) => Self::Named(
+                ctor.clone(),
+                arguments.iter().map(|a| a.replace(replace)).collect(),
+            ),
             Self::Tuple(elements) => Self::Tuple(
                 elements
                     .iter()
@@ -453,24 +395,12 @@ impl StaticType {
                     .collect(),
             ),
             Self::Spread(t) => Self::Spread(map(t)),
-            Self::Map { key, value } => Self::Map {
-                key: map(key),
-                value: map(value),
-            },
             Self::Any
             | Self::Var(_)
             | Self::Generic(_)
             | Self::Error
             | Self::Never
-            | Self::Unknown
-            | Self::Bool
-            | Self::Struct { .. }
-            | Self::Number
-            | Self::Float
-            | Self::Int
-            | Self::String
-            | Self::Range
-            | Self::RangeFrom => self.clone(),
+            | Self::Unknown => self.clone(),
         }
     }
 
@@ -490,30 +420,15 @@ impl StaticType {
                     .any(|parameter| parameter.contains(test))
                     || return_type.contains(test)
             }
-            Self::Option(t)
-            | Self::Iterable(t)
-            | Self::List(t)
-            | Self::Lazy(t)
-            | Self::MinHeap(t)
-            | Self::MaxHeap(t)
-            | Self::Deque(t)
-            | Self::Spread(t) => t.contains(test),
+            Self::Spread(t) => t.contains(test),
+            Self::Named(_, elements) => elements.iter().any(|e| e.contains(test)),
             Self::Tuple(elements) => elements.iter().any(|e| e.contains(test)),
-            Self::Map { key, value } => key.contains(test) || value.contains(test),
             Self::Any
             | Self::Var(_)
             | Self::Generic(_)
             | Self::Error
             | Self::Never
-            | Self::Unknown
-            | Self::Bool
-            | Self::Struct { .. }
-            | Self::Number
-            | Self::Float
-            | Self::Int
-            | Self::String
-            | Self::Range
-            | Self::RangeFrom => false,
+            | Self::Unknown => false,
         }
     }
 
@@ -593,7 +508,8 @@ impl StaticType {
     /// `%{K}`, which iterates as its keys.
     #[must_use]
     pub fn is_set(&self) -> bool {
-        matches!(self, Self::Map { value, .. } if matches!(value.as_ref(), Self::Tuple(elements) if elements.is_empty()))
+        matches!(self, Self::Named(TypeCtor::Map, arguments)
+            if matches!(&arguments[1], Self::Tuple(elements) if elements.is_empty()))
     }
 
     /// Checks whether some runtime value could satisfy both `self` and `other`.
@@ -636,44 +552,25 @@ impl StaticType {
         }
 
         match (self, other) {
-            // Iterable<T> overlaps every sequence-family type whose elements
+            // Iterable<T> overlaps every kind of sequence whose elements
             // could be Ts.
-            (
-                Self::Iterable(t),
-                Self::List(u)
-                | Self::MinHeap(u)
-                | Self::MaxHeap(u)
-                | Self::Deque(u)
-                | Self::Iterable(u),
-            )
-            | (
-                Self::List(u) | Self::MinHeap(u) | Self::MaxHeap(u) | Self::Deque(u),
-                Self::Iterable(t),
-            ) => Self::held_overlap(t, u),
-            (Self::Iterable(t), Self::String) | (Self::String, Self::Iterable(t)) => {
-                Self::held_overlap(t, &Self::String)
-            }
-            (Self::Iterable(t), Self::Range | Self::RangeFrom)
-            | (Self::Range | Self::RangeFrom, Self::Iterable(t)) => {
-                Self::held_overlap(t, &Self::Int)
-            }
-            (Self::Iterable(t), Self::Tuple(elems)) | (Self::Tuple(elems), Self::Iterable(t)) => {
-                elems.iter().all(|elem| elem.overlaps(t))
-            }
-            (Self::Iterable(t), map @ Self::Map { .. })
-            | (map @ Self::Map { .. }, Self::Iterable(t)) => {
-                let element = map.sequence_element_type().expect("a map has elements");
-                Self::held_overlap(t, &element)
-            }
+            (Self::Named(TypeCtor::Iterable, t), sequence)
+            | (sequence, Self::Named(TypeCtor::Iterable, t)) => match sequence {
+                Self::Tuple(elems) => elems.iter().all(|elem| elem.overlaps(&t[0])),
+                sequence if Self::is_sequence(sequence) => {
+                    let element = sequence
+                        .sequence_element_type()
+                        .expect("a sequence has elements");
+                    Self::held_overlap(&t[0], &element)
+                }
+                _ => false,
+            },
 
-            // Containers of the same kind overlap when what they hold could be
+            // Types of one constructor overlap when what they hold could be
             // the same.
-            (Self::Option(s), Self::Option(t))
-            | (Self::List(s), Self::List(t))
-            | (Self::Lazy(s), Self::Lazy(t))
-            | (Self::MinHeap(s), Self::MinHeap(t))
-            | (Self::MaxHeap(s), Self::MaxHeap(t))
-            | (Self::Deque(s), Self::Deque(t)) => Self::held_overlap(s, t),
+            (Self::Named(s_ctor, s), Self::Named(t_ctor, t)) if s_ctor == t_ctor => {
+                s.iter().zip(t).all(|(s, t)| Self::held_overlap(s, t))
+            }
             // A tuple with elements spread into it could be of any length
             // but that of the elements around them.
             (Self::Tuple(s_elems), Self::Tuple(t_elems))
@@ -685,9 +582,6 @@ impl StaticType {
             (Self::Tuple(s_elems), Self::Tuple(t_elems)) => {
                 s_elems.len() == t_elems.len()
                     && s_elems.iter().zip(t_elems).all(|(s, t)| s.overlaps(t))
-            }
-            (Self::Map { key: k1, value: v1 }, Self::Map { key: k2, value: v2 }) => {
-                Self::held_overlap(k1, k2) && Self::held_overlap(v1, v2)
             }
 
             // A function that takes anything, `(*)`, could be one of any
@@ -725,8 +619,8 @@ impl StaticType {
 
     pub fn index_element_type(&self) -> Option<Self> {
         match self {
-            Self::Map { value, .. } => return Some(value.as_ref().clone()),
-            Self::Lazy(_) => return None,
+            Self::Named(TypeCtor::Map, arguments) => return Some(arguments[1].clone()),
+            Self::Named(TypeCtor::Lazy, _) => return None,
             _ => {}
         }
 
@@ -748,44 +642,50 @@ impl StaticType {
     /// function holds none: what it takes and returns is checked per call.
     pub fn holds_a_mutable_container(&self) -> bool {
         match self {
-            Self::List(_)
-            | Self::Map { .. }
-            | Self::Deque(_)
-            | Self::MinHeap(_)
-            | Self::MaxHeap(_) => true,
-            Self::Option(inner) => inner.holds_a_mutable_container(),
+            Self::Named(
+                TypeCtor::List
+                | TypeCtor::Map
+                | TypeCtor::Deque
+                | TypeCtor::MinHeap
+                | TypeCtor::MaxHeap,
+                _,
+            ) => true,
+            Self::Named(TypeCtor::Option, inner) => inner[0].holds_a_mutable_container(),
             Self::Tuple(elements) => elements.iter().any(Self::holds_a_mutable_container),
             _ => false,
         }
     }
 
-    pub fn unpack(&self) -> Option<Box<dyn Iterator<Item = &Self> + '_>> {
+    /// The types of the `count` parts a value of this type unpacks into, as
+    /// `let (a, b) = value` does, if it unpacks: a tuple into its elements,
+    /// and a list, a string or a range into as many elements as it's asked
+    /// for.
+    pub fn unpack(&self, count: usize) -> Option<Vec<Self>> {
+        let repeat = |part: &Self| Some(vec![part.clone(); count]);
         match self {
-
-            Self::Error => Some(Box::new(std::iter::repeat(&Self::Error))),
-            Self::List(elem)
-            | Self::Iterable(elem)
-            | Self::MinHeap(elem)
-            | Self::MaxHeap(elem)
-            | Self::Deque(elem) => Some(Box::new(std::iter::repeat(&**elem))),
-            Self::Tuple(types) => Some(Box::new(types.iter())),
-            Self::String => Some(Box::new(std::iter::repeat(&Self::String))),
-            Self::Range | Self::RangeFrom => Some(Box::new(std::iter::repeat(&Self::Int))),
+            Self::Error => repeat(&Self::Error),
+            Self::Tuple(types) => Some(types.iter().take(count).cloned().collect()),
+            Self::Named(ctor, arguments) => match (ctor, &arguments[..]) {
+                (
+                    TypeCtor::List
+                    | TypeCtor::Iterable
+                    | TypeCtor::MinHeap
+                    | TypeCtor::MaxHeap
+                    | TypeCtor::Deque,
+                    [element],
+                ) => repeat(element),
+                (TypeCtor::String, []) => repeat(self),
+                (TypeCtor::Range | TypeCtor::RangeFrom, []) => repeat(&Self::int()),
+                // An `Option`, a map or a struct isn't unpacked, and a lazy
+                // sequence is unpacked once it's a list.
+                _ => None,
+            },
             // An `Any` could hold anything, which a cast has to say first. What
             // isn't known yet is unpacked by the analyser once it is.
             Self::Any
             | Self::Var(_)
             | Self::Generic(_)
-            | Self::Bool
             | Self::Function { .. }
-            | Self::Option(_)
-            | Self::Number
-            | Self::Float
-            | Self::Int
-            | Self::Map { .. }
-            // A lazy sequence is unpacked once it's a list.
-            | Self::Lazy(_)
-            | Self::Struct { .. } // for now, we won't have positional unpacking
             | Self::Spread(_)
             | Self::Never
             | Self::Unknown => None,
@@ -801,7 +701,6 @@ impl fmt::Display for StaticType {
             Self::Var(_) => write!(f, "_"),
             Self::Never => write!(f, "Never"),
             Self::Unknown => write!(f, "Unknown"),
-            Self::Bool => write!(f, "Bool"),
             Self::Function {
                 parameters,
                 return_type,
@@ -812,29 +711,23 @@ impl fmt::Display for StaticType {
                     .as_deref()
                     .map_or(String::from("*"), |p| p.iter().join(", "))
             ),
-            Self::Generic(name) | Self::Struct { name, .. } => write!(f, "{name}"),
-            Self::Option(elem) => write!(f, "Option<{elem}>"),
-            Self::Number => write!(f, "Number"),
-            Self::Float => write!(f, "Float"),
-            Self::Int => write!(f, "Int"),
-            Self::Iterable(elem) => write!(f, "Iterable<{elem}>"),
-            Self::List(elem) => write!(f, "[{elem}]"),
-            Self::String => write!(f, "String"),
+            Self::Generic(name) => write!(f, "{name}"),
+            Self::Named(TypeCtor::List, arguments) => write!(f, "[{}]", arguments[0]),
+            Self::Named(TypeCtor::Map, arguments) if self.is_set() => {
+                write!(f, "%{{{}}}", arguments[0])
+            }
+            Self::Named(TypeCtor::Map, arguments) => {
+                write!(f, "%{{{}: {}}}", arguments[0], arguments[1])
+            }
+            Self::Named(ctor, arguments) if arguments.is_empty() => write!(f, "{}", ctor.name()),
+            Self::Named(ctor, arguments) => {
+                write!(f, "{}<{}>", ctor.name(), arguments.iter().join(", "))
+            }
             Self::Tuple(tup) if tup.is_empty() => write!(f, "()"),
             Self::Tuple(tup) if tup.len() == 1 && !matches!(tup[0], Self::Spread(_)) => {
                 write!(f, "({},)", tup[0])
             }
             Self::Tuple(tup) => write!(f, "({})", tup.iter().join(", ")),
-            Self::Map { key, value } if matches!(value.as_ref(), Self::Tuple(t) if t.is_empty()) => {
-                write!(f, "%{{{key}}}")
-            }
-            Self::Map { key, value } => write!(f, "%{{{key}: {value}}}"),
-            Self::Lazy(elem) => write!(f, "Lazy<{elem}>"),
-            Self::Range => write!(f, "Range"),
-            Self::RangeFrom => write!(f, "RangeFrom"),
-            Self::MinHeap(elem) => write!(f, "MinHeap<{elem}>"),
-            Self::MaxHeap(elem) => write!(f, "MaxHeap<{elem}>"),
-            Self::Deque(elem) => write!(f, "Deque<{elem}>"),
             Self::Spread(spread) => write!(f, "..{spread}"),
         }
     }
@@ -846,33 +739,30 @@ mod test {
 
     #[test]
     fn lists_tuples_maps_and_functions_show_as_they_are_written() {
-        let list = |elem| StaticType::List(Box::new(elem));
-        assert_eq!(list(list(StaticType::Int)).to_string(), "[[Int]]");
+        let list = |elem| StaticType::list(elem);
+        assert_eq!(list(list(StaticType::int())).to_string(), "[[Int]]");
         assert_eq!(
-            StaticType::Tuple(vec![StaticType::Int, list(StaticType::String)]).to_string(),
+            StaticType::Tuple(vec![StaticType::int(), list(StaticType::string())]).to_string(),
             "(Int, [String])"
         );
         assert_eq!(
-            StaticType::Tuple(vec![StaticType::Int]).to_string(),
+            StaticType::Tuple(vec![StaticType::int()]).to_string(),
             "(Int,)"
         );
         assert_eq!(StaticType::unit().to_string(), "()");
-        let map = |key, value| StaticType::Map {
-            key: Box::new(key),
-            value: Box::new(value),
-        };
+        let map = |key, value| StaticType::map(key, value);
         assert_eq!(
-            map(StaticType::String, list(StaticType::Int)).to_string(),
+            map(StaticType::string(), list(StaticType::int())).to_string(),
             "%{String: [Int]}"
         );
         assert_eq!(
-            map(StaticType::Int, StaticType::unit()).to_string(),
+            map(StaticType::int(), StaticType::unit()).to_string(),
             "%{Int}"
         );
         assert_eq!(
             StaticType::Function {
-                parameters: Some(vec![StaticType::Int]),
-                return_type: Box::new(StaticType::Bool),
+                parameters: Some(vec![StaticType::int()]),
+                return_type: Box::new(StaticType::bool()),
             }
             .to_string(),
             "fn(Int) -> Bool"
@@ -881,11 +771,11 @@ mod test {
 
     #[test]
     fn a_list_fits_only_a_list_of_its_own_element_type() {
-        let list_of_two_tuple_int = StaticType::List(Box::new(StaticType::Tuple(vec![
-            StaticType::Int,
-            StaticType::Int,
-        ])));
-        let list_of_any = StaticType::List(Box::new(StaticType::Any));
+        let list_of_two_tuple_int = StaticType::list(StaticType::Tuple(vec![
+            StaticType::int(),
+            StaticType::int(),
+        ]));
+        let list_of_any = StaticType::list(StaticType::Any);
         assert!(!list_of_two_tuple_int.fits(&list_of_any));
         assert!(list_of_two_tuple_int.fits(&list_of_two_tuple_int));
         assert!(list_of_two_tuple_int.fits(&StaticType::Any));
@@ -895,16 +785,16 @@ mod test {
 
     #[test]
     fn test_overlaps() {
-        let list_of = |elem: StaticType| StaticType::List(Box::new(elem));
-        let seq_of = |elem: StaticType| StaticType::Iterable(Box::new(elem));
+        let list_of = |elem: StaticType| StaticType::list(elem);
+        let seq_of = |elem: StaticType| StaticType::iterable(elem);
 
         // Mixed-direction relationships overlap: a [String] inhabits both.
-        assert!(seq_of(StaticType::String).overlaps(&list_of(StaticType::Any)));
-        assert!(list_of(StaticType::Any).overlaps(&seq_of(StaticType::String)));
+        assert!(seq_of(StaticType::string()).overlaps(&list_of(StaticType::Any)));
+        assert!(list_of(StaticType::Any).overlaps(&seq_of(StaticType::string())));
 
         // Any overlaps everything, including containers of concrete elements.
-        assert!(StaticType::Any.overlaps(&list_of(StaticType::Int)));
-        assert!(list_of(StaticType::Int).overlaps(&StaticType::Any));
+        assert!(StaticType::Any.overlaps(&list_of(StaticType::int())));
+        assert!(list_of(StaticType::int()).overlaps(&StaticType::Any));
 
         // Functions overlap when their parameters and returns could: one that
         // takes anything, `(*)`, could take any parameters, and one that
@@ -914,67 +804,58 @@ mod test {
                 parameters,
                 return_type: Box::new(returns),
             };
-        let int_to_int = function(Some(vec![StaticType::Int]), StaticType::Int);
-        let string_to_string = function(Some(vec![StaticType::String]), StaticType::String);
+        let int_to_int = function(Some(vec![StaticType::int()]), StaticType::int());
+        let string_to_string = function(Some(vec![StaticType::string()]), StaticType::string());
         assert!(!string_to_string.overlaps(&int_to_int));
-        assert!(!function(Some(vec![StaticType::Int]), StaticType::String).overlaps(&int_to_int));
-        assert!(function(None, StaticType::Int).overlaps(&int_to_int));
-        assert!(function(Some(vec![StaticType::Int]), StaticType::Never).overlaps(&int_to_int));
+        assert!(
+            !function(Some(vec![StaticType::int()]), StaticType::string()).overlaps(&int_to_int)
+        );
+        assert!(function(None, StaticType::int()).overlaps(&int_to_int));
+        assert!(function(Some(vec![StaticType::int()]), StaticType::Never).overlaps(&int_to_int));
         assert!(function(Some(vec![StaticType::Any]), StaticType::Any).overlaps(&int_to_int));
 
         // A container of `Never` is empty, which a container of anything
         // could be, but a tuple with a `Never` in it has no value at all.
-        let option_of = |elem: StaticType| StaticType::Option(Box::new(elem));
-        assert!(!StaticType::Never.overlaps(&StaticType::Int));
-        assert!(option_of(StaticType::Never).overlaps(&option_of(StaticType::Int)));
-        assert!(list_of(StaticType::Int).overlaps(&list_of(StaticType::Never)));
-        assert!(seq_of(StaticType::Never).overlaps(&StaticType::String));
+        let option_of = |elem: StaticType| StaticType::option(elem);
+        assert!(!StaticType::Never.overlaps(&StaticType::int()));
+        assert!(option_of(StaticType::Never).overlaps(&option_of(StaticType::int())));
+        assert!(list_of(StaticType::int()).overlaps(&list_of(StaticType::Never)));
+        assert!(seq_of(StaticType::Never).overlaps(&StaticType::string()));
         assert!(
-            !StaticType::Tuple(vec![StaticType::Never, StaticType::Int])
-                .overlaps(&StaticType::Tuple(vec![StaticType::Int, StaticType::Int]))
+            !StaticType::Tuple(vec![StaticType::Never, StaticType::int()]).overlaps(
+                &StaticType::Tuple(vec![StaticType::int(), StaticType::int()])
+            )
         );
         assert!(
             function(Some(vec![]), option_of(StaticType::Never))
-                .overlaps(&function(Some(vec![]), option_of(StaticType::Int)))
+                .overlaps(&function(Some(vec![]), option_of(StaticType::int())))
         );
 
         // Element types are treated as inhabited, so concrete containers with
         // disjoint element types are disjoint.
-        assert!(!list_of(StaticType::Int).overlaps(&list_of(StaticType::String)));
-        assert!(!seq_of(StaticType::Int).overlaps(&list_of(StaticType::String)));
+        assert!(!list_of(StaticType::int()).overlaps(&list_of(StaticType::string())));
+        assert!(!seq_of(StaticType::int()).overlaps(&list_of(StaticType::string())));
 
         // Disjoint scalar constructors never overlap.
-        assert!(!StaticType::Int.overlaps(&StaticType::String));
-        assert!(!StaticType::Bool.overlaps(&StaticType::Number));
+        assert!(!StaticType::int().overlaps(&StaticType::string()));
+        assert!(!StaticType::bool().overlaps(&StaticType::number()));
 
         // A string is a sequence of strings.
-        assert!(StaticType::String.overlaps(&seq_of(StaticType::Any)));
-        assert!(!StaticType::String.overlaps(&seq_of(StaticType::Int)));
-    }
-
-    // Every name in BUILTIN_TYPE_NAMES must be accepted by from_name_and_args
-    // for some argument count; a name that is only rejected as "unknown type"
-    // means the two lists have drifted apart.
-    #[test]
-    fn builtin_type_names_are_constructible() {
-        for name in StaticType::BUILTIN_TYPE_NAMES {
-            let constructible = (0..=2).any(|arg_count| {
-                StaticType::from_name_and_args(name, vec![StaticType::Any; arg_count]).is_ok()
-            });
-            assert!(
-                constructible,
-                "`{name}` is listed in BUILTIN_TYPE_NAMES but from_name_and_args rejects it"
-            );
-        }
+        assert!(StaticType::string().overlaps(&seq_of(StaticType::Any)));
+        assert!(!StaticType::string().overlaps(&seq_of(StaticType::int())));
     }
 
     #[test]
     fn public_numeric_types_are_siblings() {
-        assert!(!StaticType::Int.fits(&StaticType::Number));
-        assert!(!StaticType::Float.fits(&StaticType::Number));
-        assert_eq!(StaticType::Int.join(&StaticType::Float), StaticType::Any);
-        assert_eq!(StaticType::Int.join(&StaticType::Number), StaticType::Any);
-        assert!(StaticType::from_name_and_args("Rational", vec![]).is_err());
-        assert!(StaticType::from_name_and_args("Complex", vec![]).is_err());
+        assert!(!StaticType::int().fits(&StaticType::number()));
+        assert!(!StaticType::float().fits(&StaticType::number()));
+        assert_eq!(
+            StaticType::int().join(&StaticType::float()),
+            StaticType::Any
+        );
+        assert_eq!(
+            StaticType::int().join(&StaticType::number()),
+            StaticType::Any
+        );
     }
 }

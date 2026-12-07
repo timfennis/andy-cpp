@@ -1,7 +1,7 @@
 use crate::{Layout, Picks};
 use Slot::{Global, Local};
 use ndc_analysis::{Analysis, Binding, Callee, CaptureSource, ResolvedVar};
-use ndc_core::{Intrinsic, StaticType};
+use ndc_core::{Intrinsic, NamedType};
 use ndc_lexer::{Lexer, SourceId};
 use ndc_parser::{Expression, ExpressionLocation, Parser};
 use ndc_resolver::{NameResolver, ScopeKind};
@@ -9,7 +9,7 @@ use ndc_resolver::{NameResolver, ScopeKind};
 fn resolve_with_natives(source: &str, natives: &[&str]) -> NameResolver {
     let mut resolver = NameResolver::new(
         natives.iter().map(|&name| (name, None)),
-        StaticType::BUILTIN_TYPE_NAMES.iter().copied(),
+        NamedType::builtin_names(),
     );
     resolve_batch(&mut resolver, source);
     resolver
@@ -339,7 +339,7 @@ fn a_captured_local_is_a_cell_in_its_frame_and_an_upvalue_in_the_closure() {
 fn a_use_of_an_intrinsic_is_the_intrinsic_not_its_slot() {
     let mut resolver = NameResolver::new(
         [("len", None), ("cast", Some(Intrinsic::Cast))],
-        StaticType::BUILTIN_TYPE_NAMES.iter().copied(),
+        NamedType::builtin_names(),
     );
     let statements = resolve_batch(&mut resolver, "len; cast; let x = 1;");
     let mut picks = Picks::default();

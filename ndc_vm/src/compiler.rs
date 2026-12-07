@@ -31,7 +31,7 @@ use crate::{Natives, Value};
 use ndc_analysis::{Analysis, Binding, Callee, CaptureSource, Instance, ResolvedVar};
 use ndc_core::collections::{HashMap, HashSet};
 use ndc_core::r#struct::StructInfo;
-use ndc_core::{Intrinsic, NodeId, StaticType};
+use ndc_core::{Intrinsic, NodeId, StaticType, TypeCtor};
 use ndc_lexer::{NumericLiteral, Span};
 use ndc_parser::{
     AssignmentTarget, AssignmentTargetLocation, BindingPattern, BindingPatternLocation, Expression,
@@ -834,8 +834,8 @@ impl Compiler {
     fn numeric_value(&self, id: NodeId, literal: &NumericLiteral) -> Value {
         match literal {
             NumericLiteral::Int64(i) => match self.analysis.expr_types.get(&id) {
-                Some(StaticType::Float) => Value::float(*i as f64),
-                Some(StaticType::Number) => {
+                Some(StaticType::Named(TypeCtor::Float, _)) => Value::float(*i as f64),
+                Some(StaticType::Named(TypeCtor::Number, _)) => {
                     Value::number(crate::value::AdvancedNumber::Int((*i).into()))
                 }
                 _ => Value::int(*i),
@@ -1734,7 +1734,7 @@ impl Compiler {
         };
         if matches!(
             self.analysis.expr_types.get(&expression.id),
-            Some(StaticType::Float | StaticType::Number)
+            Some(StaticType::Named(TypeCtor::Float | TypeCtor::Number, _))
         ) {
             return None;
         }
@@ -2310,7 +2310,7 @@ impl Compiler {
                     // iterating over doesn't change.
                     _ if matches!(
                         self.analysis.expr_types.get(&sequence.id),
-                        Some(StaticType::Range | StaticType::RangeFrom)
+                        Some(StaticType::Named(TypeCtor::Range | TypeCtor::RangeFrom, _))
                     ) =>
                     {
                         let counter = self.alloc_temp(sequence_span)?;

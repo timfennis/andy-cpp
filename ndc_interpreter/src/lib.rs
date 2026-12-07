@@ -1,10 +1,10 @@
 use ndc_analyser::Analyser;
 use ndc_analysis::Analysis;
 use ndc_core::FunctionRegistry;
+pub use ndc_core::{Builtins, IntrinsicFunction};
 /// The type of a value as the analyser sees it, which each of
 /// [`Interpreter::natives`] has, as [`Builtins::static_type`] gives it.
-pub use ndc_core::StaticType;
-pub use ndc_core::{Builtins, IntrinsicFunction};
+pub use ndc_core::{StaticType, TypeCtor};
 use ndc_lexer::{Lexer, SourceDb, SourceId, TokenLocation};
 use ndc_parser::ExpressionLocation;
 pub use ndc_vm::InputSource;

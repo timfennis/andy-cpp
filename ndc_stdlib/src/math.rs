@@ -1,6 +1,6 @@
 use crate::exactly;
 use factorial::Factorial;
-use ndc_core::{FunctionRegistry, StaticType};
+use ndc_core::{FunctionRegistry, StaticType, TypeCtor};
 use ndc_vm::error::VmError;
 use ndc_vm::value::{AdvancedNumber, BinaryOperatorError};
 use ndc_vm::value::{NativeFunc, NumericMode, NumericRef, Object, Value};
@@ -160,10 +160,10 @@ macro_rules! declare_typed {
             $env,
             $name,
             $documentation,
-            move || function_type(vec![$(StaticType::$operand_type),+], StaticType::$result),
+            move || function_type(vec![$(StaticType::Named(TypeCtor::$operand_type, Box::default())),+], StaticType::Named(TypeCtor::$result, Box::default())),
             move |args| {
                 let [$(Value::$operand_type($operand)),+] = args else {
-                    return Err(wrong_operands(&[$(StaticType::$operand_type),+], args));
+                    return Err(wrong_operands(&[$(StaticType::Named(TypeCtor::$operand_type, Box::default())),+], args));
                 };
                 $body.map(|payload| wrap_payload!($result, payload))
             },
@@ -708,7 +708,7 @@ fn register_constructors(env: &mut FunctionRegistry<NativeSpec>) {
             env,
             "Number",
             "Wraps a primitive numeric value as a Number.",
-            move || function_type(vec![mode.static_type()], StaticType::Number),
+            move || function_type(vec![mode.static_type()], StaticType::number()),
             move |args| {
                 let [first] = exactly(args);
                 Ok(Value::number(
@@ -732,7 +732,7 @@ fn register_aggregates(env: &mut FunctionRegistry<NativeSpec>) {
                 },
                 move || {
                     function_type(
-                        vec![StaticType::Iterable(Box::new(mode.static_type()))],
+                        vec![StaticType::iterable(mode.static_type())],
                         mode.static_type(),
                     )
                 },
@@ -1030,7 +1030,7 @@ fn register_integer_helpers(env: &mut FunctionRegistry<NativeSpec>) {
         env,
         "factorial",
         "Returns the arbitrary-precision factorial of an exact non-negative Number.",
-        move || function_type(vec![StaticType::Number], StaticType::Number),
+        move || function_type(vec![StaticType::number()], StaticType::number()),
         |args| {
             let value = exact_number_integer(args)?;
             let value = BigUint::try_from(value).map_err(|_error| {
@@ -1067,8 +1067,8 @@ fn register_integer_helpers(env: &mut FunctionRegistry<NativeSpec>) {
             "Computes an arbitrary-precision exact integer divisor operation.",
             move || {
                 function_type(
-                    vec![StaticType::Number, StaticType::Number],
-                    StaticType::Number,
+                    vec![StaticType::number(), StaticType::number()],
+                    StaticType::number(),
                 )
             },
             move |args| {
@@ -1521,20 +1521,20 @@ mod tests {
     fn every_arithmetic_operator_has_a_three_by_three_numeric_matrix() {
         let registry = crate::built(register);
 
-        let kinds = [StaticType::Int, StaticType::Float, StaticType::Number];
+        let kinds = [StaticType::int(), StaticType::float(), StaticType::number()];
         for operator in ["+", "-", "*", "/", "\\", "%", "%%", "^"] {
             for left in &kinds {
                 for right in &kinds {
-                    let expected_return = if matches!(left, StaticType::Number)
-                        || matches!(right, StaticType::Number)
+                    let expected_return = if matches!(left, StaticType::Named(TypeCtor::Number, _))
+                        || matches!(right, StaticType::Named(TypeCtor::Number, _))
                     {
-                        StaticType::Number
-                    } else if matches!(left, StaticType::Float)
-                        || matches!(right, StaticType::Float)
+                        StaticType::number()
+                    } else if matches!(left, StaticType::Named(TypeCtor::Float, _))
+                        || matches!(right, StaticType::Named(TypeCtor::Float, _))
                     {
-                        StaticType::Float
+                        StaticType::float()
                     } else {
-                        StaticType::Int
+                        StaticType::int()
                     };
 
                     assert!(registry.iter().any(|function| {
@@ -1559,8 +1559,8 @@ mod tests {
                 let expected_type = StaticType::Function {
                     parameters: Some(vec![mode.static_type()]),
                     return_type: Box::new(match mode {
-                        NumericMode::Int | NumericMode::Float => StaticType::Float,
-                        NumericMode::Number => StaticType::Number,
+                        NumericMode::Int | NumericMode::Float => StaticType::float(),
+                        NumericMode::Number => StaticType::number(),
                     }),
                 };
                 let function = registry

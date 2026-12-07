@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use ndc_core::{NodeId, StaticType};
+use ndc_core::{NodeId, StaticType, TypeCtor};
 use ndc_lexer::Span;
 use ndc_parser::{Expression, ExpressionLocation};
 
@@ -230,24 +230,20 @@ fn bind(generic: &StaticType, concrete: &StaticType, types: &mut Bound) {
                 types.push((name.clone(), concrete.clone()));
             }
         }
-        (T::List(g), T::List(c))
-        | (T::Option(g), T::Option(c))
-        | (T::Lazy(g), T::Lazy(c))
-        | (T::Deque(g), T::Deque(c))
-        | (T::MinHeap(g), T::MinHeap(c))
-        | (T::MaxHeap(g), T::MaxHeap(c))
         // A sequence passes for what it iterates as.
-        | (T::Iterable(g), T::Iterable(c) | T::List(c) | T::Lazy(c) | T::Deque(c)) => {
-            bind(g, c, types);
+        (
+            T::Named(TypeCtor::Iterable, g),
+            T::Named(TypeCtor::Iterable | TypeCtor::List | TypeCtor::Lazy | TypeCtor::Deque, c),
+        ) => bind(&g[0], &c[0], types),
+        (T::Named(g_ctor, g), T::Named(c_ctor, c)) if g_ctor == c_ctor => {
+            for (g, c) in g.iter().zip(c) {
+                bind(g, c, types);
+            }
         }
         (T::Tuple(g), T::Tuple(c)) if g.len() == c.len() => {
             for (g, c) in g.iter().zip(c) {
                 bind(g, c, types);
             }
-        }
-        (T::Map { key: gk, value: gv }, T::Map { key: ck, value: cv }) => {
-            bind(gk, ck, types);
-            bind(gv, cv, types);
         }
         (
             T::Function {
@@ -333,7 +329,7 @@ mod tests {
     fn nothing_is_said_without_a_call_or_a_type_parameter() {
         assert_eq!(described("fn id(x) { x$0 }\n", &generic("A")), None);
         assert_eq!(
-            described("fn id(x) { x$0 }\nprint(id(1));\n", &StaticType::Int),
+            described("fn id(x) { x$0 }\nprint(id(1));\n", &StaticType::int()),
             None
         );
         // A recursive call passes its own type parameters along.

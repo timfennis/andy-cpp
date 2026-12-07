@@ -3,7 +3,7 @@ use super::solver::{CallSite, Origin};
 use crate::error::AnalysisError;
 use crate::overloads::CallKind;
 use itertools::izip;
-use ndc_core::{NodeId, StaticType};
+use ndc_core::{NodeId, StaticType, TypeCtor};
 use ndc_lexer::Span;
 use ndc_parser::{AssignmentTarget, AssignmentTargetLocation, ExpressionLocation};
 use ndc_resolver::SymbolId;
@@ -116,7 +116,7 @@ impl Analyser {
     /// An index expression typed as a range (e.g. `0..2`) selects a slice
     /// of the container rather than a single element.
     pub(super) fn index_type_is_slice(index_type: &StaticType) -> bool {
-        index_type.fits(&StaticType::Range) || index_type.fits(&StaticType::RangeFrom)
+        index_type.fits(&StaticType::range()) || index_type.fits(&StaticType::range_from())
     }
 
     /// Whether a value of `value_type` can be stored where values of
@@ -206,7 +206,7 @@ impl Analyser {
         };
         let value_is_a_number = matches!(
             found,
-            StaticType::Int | StaticType::Float | StaticType::Number
+            StaticType::Named(TypeCtor::Int | TypeCtor::Float | TypeCtor::Number, _)
         );
         if self.vars.has_number_literal(stored_type) && value_is_a_number {
             error = error
@@ -215,7 +215,7 @@ impl Analyser {
             error = error.with_help(
                 "For a value that only comes later, start with `None` and assign `Some(…)`",
             );
-        } else if expected == StaticType::Bool
+        } else if expected == StaticType::bool()
             && let Some(help) = how_to_test(&found)
         {
             error = error.with_help(help);
@@ -324,19 +324,22 @@ pub(super) struct DeferredWrite {
 /// `while queue { … }` needs: `not queue.is_empty`.
 fn how_to_test(found: &StaticType) -> Option<&'static str> {
     match found {
-        StaticType::List(_)
-        | StaticType::String
-        | StaticType::Map { .. }
-        | StaticType::Range
-        | StaticType::Deque(_)
-        | StaticType::MinHeap(_)
-        | StaticType::MaxHeap(_) => {
+        StaticType::Named(
+            TypeCtor::List
+            | TypeCtor::String
+            | TypeCtor::Map
+            | TypeCtor::Range
+            | TypeCtor::Deque
+            | TypeCtor::MinHeap
+            | TypeCtor::MaxHeap,
+            _,
+        ) => {
             Some("A collection isn't true or false: `not xs.is_empty` says whether it has elements")
         }
-        StaticType::Int | StaticType::Float | StaticType::Number => {
+        StaticType::Named(TypeCtor::Int | TypeCtor::Float | TypeCtor::Number, _) => {
             Some("A number isn't true or false: compare it, as in `n != 0`")
         }
-        StaticType::Option(_) => {
+        StaticType::Named(TypeCtor::Option, _) => {
             Some("An Option isn't true or false: `x.is_some` says whether it holds a value")
         }
         _ => None,

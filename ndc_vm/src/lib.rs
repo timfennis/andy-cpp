@@ -64,7 +64,7 @@ mod test {
         use ndc_core::r#struct::StructRegistry;
 
         let mut registry = StructRegistry::default();
-        let id = registry.register("Point", vec![("x".to_string(), StaticType::Int)]);
+        let id = registry.register("Point", vec![("x".to_string(), StaticType::int())]);
         let info = Rc::clone(&registry[id]);
 
         let constructor = Function::struct_constructor(Rc::clone(&info));
@@ -87,10 +87,7 @@ mod test {
             .borrow_mut()
             .extend(std::iter::repeat_n(value.clone(), 8));
 
-        assert_eq!(
-            value.diagnostic_type(),
-            StaticType::List(Box::new(StaticType::Any))
-        );
+        assert_eq!(value.diagnostic_type(), StaticType::list(StaticType::Any));
 
         // Break the reference cycle so the test does not leak its allocations.
         elements.borrow_mut().clear();

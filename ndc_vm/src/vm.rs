@@ -1902,14 +1902,14 @@ mod tests {
         let span = Span::new(ndc_lexer::SourceId::SYNTHETIC, 7, 2);
         let mut double = double();
         double.static_type = StaticType::Function {
-            parameters: Some(vec![StaticType::Int]),
+            parameters: Some(vec![StaticType::int()]),
             return_type: Box::new(StaticType::Any),
         };
         let checked = Value::function(Function::Checked {
             function: Rc::new(Function::Compiled(Rc::new(double))),
             typ: Box::new(StaticType::Function {
-                parameters: Some(vec![StaticType::Int]),
-                return_type: Box::new(StaticType::String),
+                parameters: Some(vec![StaticType::int()]),
+                return_type: Box::new(StaticType::string()),
             }),
         });
         let function = program(2, vec![], |b| {

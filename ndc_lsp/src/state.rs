@@ -374,15 +374,15 @@ mod tests {
         // `1 < 2`, its `2` and the statement around it all end at byte 5, and
         // a dot typed there would call a method on the `2`.
         let types = expression_types("1 < 2;");
-        assert_eq!(types.get(&5), Some(&StaticType::Int));
+        assert_eq!(types.get(&5), Some(&StaticType::int()));
 
-        let list = Some(StaticType::List(Box::new(StaticType::Int)));
+        let list = Some(StaticType::list(StaticType::int()));
 
         // `let xs = [1]` and its `[1]` end together; `len(xs)` ends after `xs`.
         let types = expression_types("let xs = [1]; len(xs); 1 < len(xs); xs = [2];");
         assert_eq!(types.get(&12).cloned(), list);
-        assert_eq!(types.get(&21), Some(&StaticType::Int));
-        assert_eq!(types.get(&34), Some(&StaticType::Int));
+        assert_eq!(types.get(&21), Some(&StaticType::int()));
+        assert_eq!(types.get(&34), Some(&StaticType::int()));
         // An assignment ends with its value too.
         assert_eq!(types.get(&44).cloned(), list);
     }
@@ -391,8 +391,8 @@ mod tests {
     fn a_grouping_holds_the_type_of_what_it_groups() {
         // `(1 < 2)` ends after its parenthesis, past the `2`.
         let types = expression_types("(1 < 2);");
-        assert_eq!(types.get(&7), Some(&StaticType::Bool));
-        assert_eq!(types.get(&6), Some(&StaticType::Int));
+        assert_eq!(types.get(&7), Some(&StaticType::bool()));
+        assert_eq!(types.get(&6), Some(&StaticType::int()));
     }
 
     #[test]
