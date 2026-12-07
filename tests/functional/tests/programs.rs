@@ -28,6 +28,7 @@ fn run_ndc_test(path: &Path) -> Result<(), std::io::Error> {
 
     let mut interpreter = Interpreter::capturing().with_input(InputSource::Buffer(stdin));
     interpreter.configure(ndc_stdlib::register);
+    interpreter.configure(ndc_smt::register);
     let interpreter_result = interpreter.eval(&contents);
 
     let program_had_error = interpreter_result.is_err();

@@ -1,4 +1,4 @@
-// solve finds values for Z3 variables that make every constraint hold
+// solve finds values for symbolic variables that make every constraint hold
 let x = int_var("x");
 let y = int_var("y");
 let m = solve([x + y == 10, x > 3, y > x, x < 5]).unwrap;

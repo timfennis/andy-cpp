@@ -1,4 +1,4 @@
-// Z3Bool variables combine with & | ! and implies
+// SymBool variables combine with & | ! and implies
 let x = int_var("x");
 let p = bool_var("p");
 let q = bool_var("q");

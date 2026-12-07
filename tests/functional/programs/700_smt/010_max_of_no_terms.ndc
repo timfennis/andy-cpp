@@ -1,4 +1,4 @@
 // max of an empty list of terms is an error
-let xs: [Z3Int] = [];
+let xs: [SymInt] = [];
 print(max(xs));
 // expect-error: max of an empty list of terms

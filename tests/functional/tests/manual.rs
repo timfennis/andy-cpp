@@ -8,6 +8,7 @@
 //!   matched to the printed lines in order; a block that prints in a loop
 //!   prints more lines than it has prints, so there they aren't checked.
 use ndc_interpreter::Interpreter;
+use ndc_smt as _;
 use std::fs;
 use std::path::Path;
 

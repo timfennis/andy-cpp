@@ -253,6 +253,7 @@ fn is_allowed(signature: &StaticType, message: &str) -> bool {
 fn interpreter() -> Interpreter {
     let mut interpreter = Interpreter::one_shot();
     interpreter.configure(ndc_stdlib::register);
+    interpreter.configure(ndc_smt::register);
     interpreter
 }
 

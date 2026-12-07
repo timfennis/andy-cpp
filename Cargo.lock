@@ -660,6 +660,7 @@ name = "functional_tests"
 version = "0.4.1"
 dependencies = [
  "ndc_interpreter",
+ "ndc_smt",
  "ndc_stdlib",
 ]
 
@@ -967,6 +968,7 @@ dependencies = [
  "ndc_interpreter",
  "ndc_lexer",
  "ndc_lsp",
+ "ndc_smt",
  "ndc_stdlib",
  "rustyline",
  "strsim",
@@ -1094,6 +1096,15 @@ dependencies = [
  "ndc_parser",
  "strsim",
  "thiserror",
+]
+
+[[package]]
+name = "ndc_smt"
+version = "0.4.1"
+dependencies = [
+ "ndc_core",
+ "ndc_vm",
+ "num",
 ]
 
 [[package]]

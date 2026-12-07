@@ -187,6 +187,13 @@ impl TryFrom<Command> for Action {
     }
 }
 
+/// The natives `ndc` gives programs: the standard library, and the symbolic
+/// values `ndc_smt` solves with Z3.
+pub(crate) fn register_natives(env: &mut ndc_core::FunctionRegistry<ndc_interpreter::NativeSpec>) {
+    ndc_stdlib::register(env);
+    ndc_smt::register(env);
+}
+
 fn main() -> anyhow::Result<()> {
     crash::report_panics_as_internal_errors();
     let cli = Cli::parse();
@@ -208,7 +215,7 @@ fn main() -> anyhow::Result<()> {
             };
 
             let mut interpreter = Interpreter::one_shot();
-            interpreter.configure(ndc_stdlib::register);
+            interpreter.configure(register_natives);
 
             #[cfg(feature = "trace")]
             {
@@ -255,7 +262,7 @@ fn main() -> anyhow::Result<()> {
         Action::DisassembleFile(path) => {
             let string = fs::read_to_string(path)?;
             let mut interpreter = Interpreter::new();
-            interpreter.configure(ndc_stdlib::register);
+            interpreter.configure(register_natives);
             match interpreter.disassemble_str(&string) {
                 Ok(output) => print!("{output}"),
                 Err(e) => {
@@ -284,7 +291,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn start_lsp() -> anyhow::Result<()> {
-    ndc_lsp::start_lsp(ndc_stdlib::register).map_err(|error| anyhow::anyhow!(error))
+    ndc_lsp::start_lsp(register_natives).map_err(|error| anyhow::anyhow!(error))
 }
 
 #[cfg(test)]

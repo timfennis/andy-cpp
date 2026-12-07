@@ -1,7 +1,7 @@
-//! Z3 terms as values: `int_var("x")` is a `Z3Int`, `real_var("r")` a
-//! `Z3Real` (an exact rational), the operators on one build bigger terms
-//! (`x + 1 > y` is a `Z3Bool`), and `solve` asks Z3 for values that make a
-//! list of `Z3Bool`s true.
+//! Symbolic values for Andy C++, solved by Z3: `int_var("x")` is a
+//! `SymInt`, `real_var("r")` a `SymReal` (an exact rational), the operators
+//! on one build bigger terms (`x + 1 > y` is a `SymBool`), and `solve` asks
+//! Z3 for values that make a list of `SymBool`s true.
 //!
 //! ```ndc
 //! let x = int_var("x");
@@ -33,22 +33,24 @@ use num::{BigInt, BigRational, ToPrimitive};
 use solver::{Model, Outcome, Session};
 use term::{Literal, Op, Sort, Term};
 
-/// A `Z3Int`: a term of Z3's integers, which have no bounds.
+/// A `SymInt`: a symbolic integer, a term of SMT-LIB's integers, which have
+/// no bounds.
 #[derive(PartialEq, Eq, Hash)]
-struct Z3Int(Rc<Term>);
+struct SymInt(Rc<Term>);
 
-/// A `Z3Real`: a term of Z3's reals, which are exact rationals: half of 1 is
-/// `1/2`, not a float near it.
+/// A `SymReal`: a symbolic real, a term of SMT-LIB's reals, which are exact
+/// rationals: half of 1 is `1/2`, not a float near it.
 #[derive(PartialEq, Eq, Hash)]
-struct Z3Real(Rc<Term>);
+struct SymReal(Rc<Term>);
 
-/// A `Z3Bool`: a term of Z3's booleans, a constraint `solve` can be given.
+/// A `SymBool`: a symbolic boolean, a term of SMT-LIB's booleans: a
+/// constraint `solve` can be given.
 #[derive(PartialEq, Eq, Hash)]
-struct Z3Bool(Rc<Term>);
+struct SymBool(Rc<Term>);
 
-/// A `Z3Model`: the values Z3 found for the variables of what it solved.
+/// A `SymModel`: the values Z3 found for the variables of what it solved.
 #[derive(PartialEq, Eq, Hash)]
-struct Z3Model(Model);
+struct SymModel(Model);
 
 /// Makes a wrapper an opaque value that prints as what it wraps and is equal
 /// to another with an equal one inside: two terms are equal when they're
@@ -82,25 +84,25 @@ macro_rules! opaque {
     };
 }
 
-opaque!(Z3Int);
-opaque!(Z3Real);
-opaque!(Z3Bool);
-opaque!(Z3Model);
+opaque!(SymInt);
+opaque!(SymReal);
+opaque!(SymBool);
+opaque!(SymModel);
 
 fn opaque(value: impl OpaqueValue) -> Value {
     Value::Object(Rc::new(Object::Opaque(Rc::new(value))))
 }
 
 fn int_value(term: Rc<Term>) -> Value {
-    opaque(Z3Int(term))
+    opaque(SymInt(term))
 }
 
 fn real_value(term: Rc<Term>) -> Value {
-    opaque(Z3Real(term))
+    opaque(SymReal(term))
 }
 
 fn bool_value(term: Rc<Term>) -> Value {
-    opaque(Z3Bool(term))
+    opaque(SymBool(term))
 }
 
 /// The opaque value `value` holds, as a `T`. The analyser proved its type,
@@ -112,10 +114,10 @@ fn downcast<T: OpaqueValue>(value: &Value) -> &T {
     {
         return value;
     }
-    unreachable!("internal error: a Z3 native got {value:?}")
+    unreachable!("internal error: an SMT native got {value:?}")
 }
 
-/// The integer term of an argument that's a `Z3Int` or an `Int`.
+/// The integer term of an argument that's a `SymInt` or an `Int`.
 fn int_term(value: &Value) -> Rc<Term> {
     match value {
         Value::Int(int) => Term::int(*int),
@@ -123,11 +125,11 @@ fn int_term(value: &Value) -> Rc<Term> {
             AdvancedNumber::Int(int) => Term::int(int.clone()),
             _ => unreachable!("internal error: {value} isn't an Int"),
         },
-        _ => downcast::<Z3Int>(value).0.clone(),
+        _ => downcast::<SymInt>(value).0.clone(),
     }
 }
 
-/// The real term of an argument that's a `Z3Real`, a `Z3Int`, an `Int` or a
+/// The real term of an argument that's a `SymReal`, a `SymInt`, an `Int` or a
 /// `Number`. A `Number` that's a float is the rational it is exactly, and a
 /// complex one is an error.
 fn real_term(value: &Value) -> Result<Rc<Term>, VmError> {
@@ -138,36 +140,36 @@ fn real_term(value: &Value) -> Result<Rc<Term>, VmError> {
             AdvancedNumber::Rational(fraction) => Ok(Term::real(fraction.as_ref().clone())),
             AdvancedNumber::Float(float) => BigRational::from_float(*float)
                 .map(Term::real)
-                .ok_or_else(|| VmError::native(format!("{float} isn't a Z3 real"))),
+                .ok_or_else(|| VmError::native(format!("{float} can't be a SymReal"))),
             AdvancedNumber::Complex(complex) => Err(VmError::native(format!(
-                "{complex} is complex, which a Z3 real can't be"
+                "{complex} is complex, which a SymReal can't be"
             ))),
         },
         Value::Object(object)
             if let Object::Opaque(opaque) = object.as_ref()
-                && let Some(Z3Int(int)) = opaque.as_any().downcast_ref() =>
+                && let Some(SymInt(int)) = opaque.as_any().downcast_ref() =>
         {
             Ok(Term::app(Op::ToReal, vec![int.clone()]))
         }
-        _ => Ok(downcast::<Z3Real>(value).0.clone()),
+        _ => Ok(downcast::<SymReal>(value).0.clone()),
     }
 }
 
-/// The boolean term of an argument that's a `Z3Bool` or a `Bool`.
+/// The boolean term of an argument that's a `SymBool` or a `Bool`.
 fn bool_term(value: &Value) -> Rc<Term> {
     match value {
         Value::Bool(bool) => Term::bool(*bool),
-        _ => downcast::<Z3Bool>(value).0.clone(),
+        _ => downcast::<SymBool>(value).0.clone(),
     }
 }
 
 /// The terms of a list argument, with `term` making each.
 fn list_terms<T>(value: &Value, term: impl Fn(&Value) -> T) -> Vec<T> {
     let Value::Object(object) = value else {
-        unreachable!("internal error: a Z3 native got {value:?} for a list")
+        unreachable!("internal error: an SMT native got {value:?} for a list")
     };
     let Object::List(values) = object.as_ref() else {
-        unreachable!("internal error: a Z3 native got {value:?} for a list")
+        unreachable!("internal error: an SMT native got {value:?} for a list")
     };
     values.borrow().iter().map(term).collect()
 }
@@ -180,10 +182,10 @@ fn real_terms(value: &Value) -> Result<Vec<Rc<Term>>, VmError> {
 /// The elements of a tuple argument.
 fn tuple_elements(value: &Value) -> &[Value] {
     let Value::Object(object) = value else {
-        unreachable!("internal error: a Z3 native got {value:?} for a tuple")
+        unreachable!("internal error: an SMT native got {value:?} for a tuple")
     };
     let Object::Tuple(values) = object.as_ref() else {
-        unreachable!("internal error: a Z3 native got {value:?} for a tuple")
+        unreachable!("internal error: an SMT native got {value:?} for a tuple")
     };
     values
 }
@@ -208,24 +210,24 @@ fn declare(
 }
 
 /// The parameter lists of an operator on two integers at least one of which
-/// is a `Z3Int`.
-const INT_OPERANDS: [&str; 3] = ["(Z3Int, Z3Int)", "(Z3Int, Int)", "(Int, Z3Int)"];
+/// is a `SymInt`.
+const INT_OPERANDS: [&str; 3] = ["(SymInt, SymInt)", "(SymInt, Int)", "(Int, SymInt)"];
 
 /// The parameter lists of an operator on two numbers at least one of which
-/// is a `Z3Real`: the other may be a `Z3Int`, an `Int` or a `Number`.
+/// is a `SymReal`: the other may be a `SymInt`, an `Int` or a `Number`.
 const REAL_OPERANDS: [&str; 7] = [
-    "(Z3Real, Z3Real)",
-    "(Z3Real, Z3Int)",
-    "(Z3Int, Z3Real)",
-    "(Z3Real, Int)",
-    "(Int, Z3Real)",
-    "(Z3Real, Number)",
-    "(Number, Z3Real)",
+    "(SymReal, SymReal)",
+    "(SymReal, SymInt)",
+    "(SymInt, SymReal)",
+    "(SymReal, Int)",
+    "(Int, SymReal)",
+    "(SymReal, Number)",
+    "(Number, SymReal)",
 ];
 
 /// The parameter lists of an operator on two booleans at least one of which
-/// is a `Z3Bool`.
-const BOOL_OPERANDS: [&str; 3] = ["(Z3Bool, Z3Bool)", "(Z3Bool, Bool)", "(Bool, Z3Bool)"];
+/// is a `SymBool`.
+const BOOL_OPERANDS: [&str; 3] = ["(SymBool, SymBool)", "(SymBool, Bool)", "(Bool, SymBool)"];
 
 /// The comparisons, as operators and as SMT-LIB operations. `!=` is
 /// `distinct`.
@@ -238,8 +240,21 @@ const COMPARISONS: [(&str, Op); 6] = [
     (">=", Op::Ge),
 ];
 
+/// The `N` arguments of a native that takes `N`, as an array to take apart.
+/// The analyser picks an overload by its number of arguments, so another
+/// count is an internal error.
+fn exactly<const N: usize>(args: &[Value]) -> &[Value; N] {
+    args.try_into().unwrap_or_else(|_| {
+        panic!(
+            "internal error: a native that takes {N} arguments got {}",
+            args.len()
+        )
+    })
+}
+
+/// Declares the symbolic types and the natives that build and solve them.
 pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
-    for name in ["Z3Int", "Z3Real", "Z3Bool", "Z3Model"] {
+    for name in ["SymInt", "SymReal", "SymBool", "SymModel"] {
         env.declare_opaque_type(name);
     }
     register_variables(env);
@@ -257,29 +272,33 @@ fn register_variables(env: &mut FunctionRegistry<NativeSpec>) {
             Sort::Int,
             "int_var",
             "int_vars",
-            "A Z3 integer variable named `name`. Two variables with the same name are the same variable.",
-            "`count` Z3 integer variables, named `prefix0`, `prefix1` and so on.",
+            "A symbolic integer variable named `name`. Two variables with the same name are the same variable.",
+            "`count` symbolic integer variables, named `prefix0`, `prefix1` and so on.",
         ),
         (
             Sort::Real,
             "real_var",
             "real_vars",
-            "A Z3 real variable named `name`, which takes exact rational values.",
-            "`count` Z3 real variables, named `prefix0`, `prefix1` and so on.",
+            "A symbolic real variable named `name`, which takes exact rational values.",
+            "`count` symbolic real variables, named `prefix0`, `prefix1` and so on.",
         ),
     ] {
         let wrap = move |term| match sort {
             Sort::Int => int_value(term),
             _ => real_value(term),
         };
-        let typ = if sort == Sort::Int { "Z3Int" } else { "Z3Real" };
+        let typ = if sort == Sort::Int {
+            "SymInt"
+        } else {
+            "SymReal"
+        };
         declare(
             env,
             single,
             format!("(String) -> {typ}"),
             single_docs,
             move |args| {
-                let [name] = crate::exactly(args);
+                let [name] = exactly(args);
                 Ok(wrap(Term::var(sort, &name.to_string())))
             },
         );
@@ -289,7 +308,7 @@ fn register_variables(env: &mut FunctionRegistry<NativeSpec>) {
             format!("(String, Int) -> [{typ}]"),
             many_docs,
             move |args| {
-                let [prefix, count] = crate::exactly(args);
+                let [prefix, count] = exactly(args);
                 let Value::Int(count) = count else {
                     unreachable!("internal error: {many} got {count:?}")
                 };
@@ -304,52 +323,52 @@ fn register_variables(env: &mut FunctionRegistry<NativeSpec>) {
     declare(
         env,
         "bool_var",
-        "(String) -> Z3Bool",
-        "A Z3 boolean variable named `name`.",
+        "(String) -> SymBool",
+        "A symbolic boolean variable named `name`.",
         |args| {
-            let [name] = crate::exactly(args);
+            let [name] = exactly(args);
             Ok(bool_value(Term::var(Sort::Bool, &name.to_string())))
         },
     );
     declare(
         env,
-        "z3",
-        "(Number) -> Z3Real",
-        "The Z3 real term of `n`, exactly: `z3(Number(1) / 3)` is a third.",
+        "sym",
+        "(Number) -> SymReal",
+        "The symbolic real term of `n`, exactly: `sym(Number(1) / 3)` is a third.",
         |args| {
-            let [n] = crate::exactly(args);
+            let [n] = exactly(args);
             Ok(real_value(real_term(n)?))
         },
     );
-    for parameter in ["Z3Int", "Int"] {
+    for parameter in ["SymInt", "Int"] {
         declare(
             env,
             "to_real",
-            format!("({parameter}) -> Z3Real"),
-            "The Z3 real term of an integer.",
+            format!("({parameter}) -> SymReal"),
+            "The symbolic real term of an integer.",
             |args| {
-                let [n] = crate::exactly(args);
+                let [n] = exactly(args);
                 Ok(real_value(real_term(n)?))
             },
         );
     }
     declare(
         env,
-        "z3",
-        "(Int) -> Z3Int",
-        "The Z3 integer term of `n`, for a place that wants a `Z3Int`, such as a list of them.",
+        "sym",
+        "(Int) -> SymInt",
+        "The symbolic integer term of `n`, for a place that wants a `SymInt`, such as a list of them.",
         |args| {
-            let [n] = crate::exactly(args);
+            let [n] = exactly(args);
             Ok(int_value(int_term(n)))
         },
     );
     declare(
         env,
-        "z3",
-        "(Bool) -> Z3Bool",
-        "The Z3 boolean term of `b`, for a place that wants a `Z3Bool`.",
+        "sym",
+        "(Bool) -> SymBool",
+        "The symbolic boolean term of `b`, for a place that wants a `SymBool`.",
         |args| {
-            let [b] = crate::exactly(args);
+            let [b] = exactly(args);
             Ok(bool_value(bool_term(b)))
         },
     );
@@ -357,25 +376,25 @@ fn register_variables(env: &mut FunctionRegistry<NativeSpec>) {
 
 fn register_int_operators(env: &mut FunctionRegistry<NativeSpec>) {
     let arithmetic = [
-        ("+", Op::Add, "The Z3 term of the sum."),
-        ("-", Op::Sub, "The Z3 term of the difference."),
-        ("*", Op::Mul, "The Z3 term of the product."),
+        ("+", Op::Add, "The term of the sum."),
+        ("-", Op::Sub, "The term of the difference."),
+        ("*", Op::Mul, "The term of the product."),
         (
             "\\",
             Op::IntDiv,
-            "The Z3 term of the integer quotient (Euclidean: the remainder is never negative).",
+            "The term of the integer quotient (Euclidean: the remainder is never negative).",
         ),
-        ("%%", Op::Mod, "The Z3 term of the Euclidean remainder."),
+        ("%%", Op::Mod, "The term of the Euclidean remainder."),
     ];
     for (name, op, docs) in arithmetic {
         for operands in INT_OPERANDS {
             declare(
                 env,
                 name,
-                format!("{operands} -> Z3Int"),
+                format!("{operands} -> SymInt"),
                 docs,
                 move |args| {
-                    let [left, right] = crate::exactly(args);
+                    let [left, right] = exactly(args);
                     Ok(int_value(binary(op, int_term(left), int_term(right))))
                 },
             );
@@ -385,10 +404,10 @@ fn register_int_operators(env: &mut FunctionRegistry<NativeSpec>) {
     declare(
         env,
         "-",
-        "(Z3Int) -> Z3Int",
-        "The Z3 term of the negation.",
+        "(SymInt) -> SymInt",
+        "The term of the negation.",
         |args| {
-            let [value] = crate::exactly(args);
+            let [value] = exactly(args);
             Ok(int_value(Term::app(Op::Neg, vec![int_term(value)])))
         },
     );
@@ -398,10 +417,10 @@ fn register_int_operators(env: &mut FunctionRegistry<NativeSpec>) {
             declare(
                 env,
                 name,
-                format!("{operands} -> Z3Bool"),
-                "The Z3 constraint that compares two integer terms.",
+                format!("{operands} -> SymBool"),
+                "The constraint that compares two integer terms.",
                 move |args| {
-                    let [left, right] = crate::exactly(args);
+                    let [left, right] = exactly(args);
                     Ok(bool_value(binary(op, int_term(left), int_term(right))))
                 },
             );
@@ -411,20 +430,20 @@ fn register_int_operators(env: &mut FunctionRegistry<NativeSpec>) {
 
 fn register_real_operators(env: &mut FunctionRegistry<NativeSpec>) {
     let arithmetic = [
-        ("+", Op::Add, "The Z3 term of the sum."),
-        ("-", Op::Sub, "The Z3 term of the difference."),
-        ("*", Op::Mul, "The Z3 term of the product."),
-        ("/", Op::Div, "The Z3 term of the exact quotient."),
+        ("+", Op::Add, "The term of the sum."),
+        ("-", Op::Sub, "The term of the difference."),
+        ("*", Op::Mul, "The term of the product."),
+        ("/", Op::Div, "The term of the exact quotient."),
     ];
     for (name, op, docs) in arithmetic {
         for operands in REAL_OPERANDS {
             declare(
                 env,
                 name,
-                format!("{operands} -> Z3Real"),
+                format!("{operands} -> SymReal"),
                 docs,
                 move |args| {
-                    let [left, right] = crate::exactly(args);
+                    let [left, right] = exactly(args);
                     Ok(real_value(binary(op, real_term(left)?, real_term(right)?)))
                 },
             );
@@ -434,10 +453,10 @@ fn register_real_operators(env: &mut FunctionRegistry<NativeSpec>) {
     declare(
         env,
         "-",
-        "(Z3Real) -> Z3Real",
-        "The Z3 term of the negation.",
+        "(SymReal) -> SymReal",
+        "The term of the negation.",
         |args| {
-            let [value] = crate::exactly(args);
+            let [value] = exactly(args);
             Ok(real_value(Term::app(Op::Neg, vec![real_term(value)?])))
         },
     );
@@ -447,10 +466,10 @@ fn register_real_operators(env: &mut FunctionRegistry<NativeSpec>) {
             declare(
                 env,
                 name,
-                format!("{operands} -> Z3Bool"),
-                "The Z3 constraint that compares two real terms.",
+                format!("{operands} -> SymBool"),
+                "The constraint that compares two real terms.",
                 move |args| {
-                    let [left, right] = crate::exactly(args);
+                    let [left, right] = exactly(args);
                     Ok(bool_value(binary(op, real_term(left)?, real_term(right)?)))
                 },
             );
@@ -459,15 +478,15 @@ fn register_real_operators(env: &mut FunctionRegistry<NativeSpec>) {
 }
 
 /// `==` and `!=` on two tuples of 2 or 3 numbers of one kind of term,
-/// `Z3Int` or `Z3Real`, or `Int`s, at least one of them a term: `(x, y) ==
+/// `SymInt` or `SymReal`, or `Int`s, at least one of them a term: `(x, y) ==
 /// (1, 2)` is the constraint that `x == 1` and `y == 2`. The generic `==`
 /// would compare the tuples as values and give a `Bool`. Each tuple type is
-/// its own overload, as no signature says "a tuple that holds a `Z3Int`".
+/// its own overload, as no signature says "a tuple that holds a `SymInt`".
 fn register_tuple_comparisons(env: &mut FunctionRegistry<NativeSpec>) {
     type Convert = fn(&Value) -> Result<Rc<Term>, VmError>;
     let kinds: [(&'static str, Convert); 2] = [
-        ("Z3Int", |value| Ok(int_term(value))),
-        ("Z3Real", real_term),
+        ("SymInt", |value| Ok(int_term(value))),
+        ("SymReal", real_term),
     ];
     for (term, convert) in kinds {
         for size in [2u32, 3] {
@@ -485,14 +504,14 @@ fn register_tuple_comparisons(env: &mut FunctionRegistry<NativeSpec>) {
                     declare(
                         env,
                         name,
-                        format!("{operands} -> Z3Bool"),
+                        format!("{operands} -> SymBool"),
                         if equal {
-                            "The Z3 constraint that the tuples are equal at every position."
+                            "The constraint that the tuples are equal at every position."
                         } else {
-                            "The Z3 constraint that the tuples differ at some position."
+                            "The constraint that the tuples differ at some position."
                         },
                         move |args| {
-                            let [left, right] = crate::exactly(args);
+                            let [left, right] = exactly(args);
                             let equalities = tuple_elements(left)
                                 .iter()
                                 .zip(tuple_elements(right))
@@ -514,19 +533,15 @@ fn register_tuple_comparisons(env: &mut FunctionRegistry<NativeSpec>) {
 
 fn register_bool_operators(env: &mut FunctionRegistry<NativeSpec>) {
     let operators = [
-        ("&", Op::And, "The Z3 constraint that both hold."),
-        ("|", Op::Or, "The Z3 constraint that either holds."),
-        ("~", Op::Xor, "The Z3 constraint that exactly one holds."),
-        ("==", Op::Eq, "The Z3 constraint that both or neither hold."),
-        (
-            "!=",
-            Op::Distinct,
-            "The Z3 constraint that exactly one holds.",
-        ),
+        ("&", Op::And, "The constraint that both hold."),
+        ("|", Op::Or, "The constraint that either holds."),
+        ("~", Op::Xor, "The constraint that exactly one holds."),
+        ("==", Op::Eq, "The constraint that both or neither hold."),
+        ("!=", Op::Distinct, "The constraint that exactly one holds."),
         (
             "implies",
             Op::Implies,
-            "The Z3 constraint that if the first holds, so does the second.",
+            "The constraint that if the first holds, so does the second.",
         ),
     ];
     for (name, op, docs) in operators {
@@ -534,10 +549,10 @@ fn register_bool_operators(env: &mut FunctionRegistry<NativeSpec>) {
             declare(
                 env,
                 name,
-                format!("{operands} -> Z3Bool"),
+                format!("{operands} -> SymBool"),
                 docs,
                 move |args| {
-                    let [left, right] = crate::exactly(args);
+                    let [left, right] = exactly(args);
                     Ok(bool_value(binary(op, bool_term(left), bool_term(right))))
                 },
             );
@@ -548,10 +563,10 @@ fn register_bool_operators(env: &mut FunctionRegistry<NativeSpec>) {
         declare(
             env,
             name,
-            "(Z3Bool) -> Z3Bool",
-            "The Z3 constraint that this one doesn't hold.",
+            "(SymBool) -> SymBool",
+            "The constraint that this one doesn't hold.",
             |args| {
-                let [value] = crate::exactly(args);
+                let [value] = exactly(args);
                 Ok(bool_value(Term::app(Op::Not, vec![bool_term(value)])))
             },
         );
@@ -568,13 +583,13 @@ fn register_helpers(env: &mut FunctionRegistry<NativeSpec>) {
         };
         let (two, many) = if larger {
             (
-                "The Z3 term of the larger of two terms.",
-                "The Z3 term of the largest of the terms.",
+                "The term of the larger of two terms.",
+                "The term of the largest of the terms.",
             )
         } else {
             (
-                "The Z3 term of the smaller of two terms.",
-                "The Z3 term of the smallest of the terms.",
+                "The term of the smaller of two terms.",
+                "The term of the smallest of the terms.",
             )
         };
         let empty = move || VmError::native(format!("{name} of an empty list of terms"));
@@ -582,16 +597,16 @@ fn register_helpers(env: &mut FunctionRegistry<NativeSpec>) {
             declare(
                 env,
                 name,
-                format!("{operands} -> Z3Int"),
+                format!("{operands} -> SymInt"),
                 two,
                 move |args| {
-                    let [left, right] = crate::exactly(args);
+                    let [left, right] = exactly(args);
                     Ok(int_value(pick(int_term(left), int_term(right))))
                 },
             );
         }
-        declare(env, name, "([Z3Int]) -> Z3Int", many, move |args| {
-            let [terms] = crate::exactly(args);
+        declare(env, name, "([SymInt]) -> SymInt", many, move |args| {
+            let [terms] = exactly(args);
             list_terms(terms, int_term)
                 .into_iter()
                 .reduce(pick)
@@ -602,16 +617,16 @@ fn register_helpers(env: &mut FunctionRegistry<NativeSpec>) {
             declare(
                 env,
                 name,
-                format!("{operands} -> Z3Real"),
+                format!("{operands} -> SymReal"),
                 two,
                 move |args| {
-                    let [left, right] = crate::exactly(args);
+                    let [left, right] = exactly(args);
                     Ok(real_value(pick(real_term(left)?, real_term(right)?)))
                 },
             );
         }
-        declare(env, name, "([Z3Real]) -> Z3Real", many, move |args| {
-            let [terms] = crate::exactly(args);
+        declare(env, name, "([SymReal]) -> SymReal", many, move |args| {
+            let [terms] = exactly(args);
             real_terms(terms)?
                 .into_iter()
                 .reduce(pick)
@@ -623,30 +638,30 @@ fn register_helpers(env: &mut FunctionRegistry<NativeSpec>) {
     declare(
         env,
         "distinct",
-        "([Z3Int]) -> Z3Bool",
-        "The Z3 constraint that no two of the terms are equal.",
+        "([SymInt]) -> SymBool",
+        "The constraint that no two of the terms are equal.",
         |args| {
-            let [terms] = crate::exactly(args);
+            let [terms] = exactly(args);
             Ok(bool_value(Term::distinct(list_terms(terms, int_term))))
         },
     );
     declare(
         env,
         "distinct",
-        "([Z3Real]) -> Z3Bool",
-        "The Z3 constraint that no two of the terms are equal.",
+        "([SymReal]) -> SymBool",
+        "The constraint that no two of the terms are equal.",
         |args| {
-            let [terms] = crate::exactly(args);
+            let [terms] = exactly(args);
             Ok(bool_value(Term::distinct(real_terms(terms)?)))
         },
     );
     declare(
         env,
         "sum",
-        "([Z3Int]) -> Z3Int",
-        "The Z3 term of the sum of the terms, `0` for none.",
+        "([SymInt]) -> SymInt",
+        "The term of the sum of the terms, `0` for none.",
         |args| {
-            let [terms] = crate::exactly(args);
+            let [terms] = exactly(args);
             let terms = list_terms(terms, int_term);
             Ok(int_value(sum(terms, Term::int(0))))
         },
@@ -654,10 +669,10 @@ fn register_helpers(env: &mut FunctionRegistry<NativeSpec>) {
     declare(
         env,
         "sum",
-        "([Z3Real]) -> Z3Real",
-        "The Z3 term of the sum of the terms, `0` for none.",
+        "([SymReal]) -> SymReal",
+        "The term of the sum of the terms, `0` for none.",
         |args| {
-            let [terms] = crate::exactly(args);
+            let [terms] = exactly(args);
             let zero = Term::real(BigRational::from_integer(0.into()));
             Ok(real_value(sum(real_terms(terms)?, zero)))
         },
@@ -665,37 +680,37 @@ fn register_helpers(env: &mut FunctionRegistry<NativeSpec>) {
     declare(
         env,
         "abs",
-        "(Z3Int) -> Z3Int",
-        "The Z3 term of the absolute value.",
+        "(SymInt) -> SymInt",
+        "The term of the absolute value.",
         |args| {
-            let [value] = crate::exactly(args);
+            let [value] = exactly(args);
             Ok(int_value(abs(int_term(value), Term::int(0))))
         },
     );
     declare(
         env,
         "abs",
-        "(Z3Real) -> Z3Real",
-        "The Z3 term of the absolute value.",
+        "(SymReal) -> SymReal",
+        "The term of the absolute value.",
         |args| {
-            let [value] = crate::exactly(args);
+            let [value] = exactly(args);
             let zero = Term::real(BigRational::from_integer(0.into()));
             Ok(real_value(abs(real_term(value)?, zero)))
         },
     );
     for (then, otherwise) in [
-        ("Z3Int", "Z3Int"),
-        ("Z3Int", "Int"),
-        ("Int", "Z3Int"),
+        ("SymInt", "SymInt"),
+        ("SymInt", "Int"),
+        ("Int", "SymInt"),
         ("Int", "Int"),
     ] {
         declare(
             env,
             "ite",
-            format!("(Z3Bool, {then}, {otherwise}) -> Z3Int"),
-            "The Z3 term that's the second argument where the condition holds and the third where it doesn't.",
+            format!("(SymBool, {then}, {otherwise}) -> SymInt"),
+            "The term that's the second argument where the condition holds and the third where it doesn't.",
             |args| {
-                let [condition, then, otherwise] = crate::exactly(args);
+                let [condition, then, otherwise] = exactly(args);
                 Ok(int_value(Term::app(
                     Op::Ite,
                     vec![bool_term(condition), int_term(then), int_term(otherwise)],
@@ -703,14 +718,18 @@ fn register_helpers(env: &mut FunctionRegistry<NativeSpec>) {
             },
         );
     }
-    for (then, otherwise) in [("Z3Real", "Z3Real"), ("Z3Real", "Int"), ("Int", "Z3Real")] {
+    for (then, otherwise) in [
+        ("SymReal", "SymReal"),
+        ("SymReal", "Int"),
+        ("Int", "SymReal"),
+    ] {
         declare(
             env,
             "ite",
-            format!("(Z3Bool, {then}, {otherwise}) -> Z3Real"),
-            "The Z3 term that's the second argument where the condition holds and the third where it doesn't.",
+            format!("(SymBool, {then}, {otherwise}) -> SymReal"),
+            "The term that's the second argument where the condition holds and the third where it doesn't.",
             |args| {
-                let [condition, then, otherwise] = crate::exactly(args);
+                let [condition, then, otherwise] = exactly(args);
                 Ok(real_value(Term::app(
                     Op::Ite,
                     vec![
@@ -725,20 +744,20 @@ fn register_helpers(env: &mut FunctionRegistry<NativeSpec>) {
     declare(
         env,
         "all",
-        "([Z3Bool]) -> Z3Bool",
-        "The Z3 constraint that every one of the constraints holds.",
+        "([SymBool]) -> SymBool",
+        "The constraint that every one of the constraints holds.",
         |args| {
-            let [terms] = crate::exactly(args);
+            let [terms] = exactly(args);
             Ok(bool_value(Term::and(list_terms(terms, bool_term))))
         },
     );
     declare(
         env,
         "any",
-        "([Z3Bool]) -> Z3Bool",
-        "The Z3 constraint that at least one of the constraints holds.",
+        "([SymBool]) -> SymBool",
+        "The constraint that at least one of the constraints holds.",
         |args| {
-            let [terms] = crate::exactly(args);
+            let [terms] = exactly(args);
             Ok(bool_value(Term::or(list_terms(terms, bool_term))))
         },
     );
@@ -764,10 +783,10 @@ fn register_solving(env: &mut FunctionRegistry<NativeSpec>) {
     declare(
         env,
         "unsat_core",
-        "([Z3Bool]) -> [Int]",
+        "([SymBool]) -> [Int]",
         "The positions in the list of constraints that can't all hold together, and without any one of which the rest can: `[]` if every constraint can hold at once.",
         |args| {
-            let [constraints] = crate::exactly(args);
+            let [constraints] = exactly(args);
             let core = unsat_core(&list_terms(constraints, bool_term))?;
             Ok(Value::list(
                 core.into_iter()
@@ -779,10 +798,10 @@ fn register_solving(env: &mut FunctionRegistry<NativeSpec>) {
     declare(
         env,
         "solve",
-        "([Z3Bool]) -> Option<Z3Model>",
+        "([SymBool]) -> Option<SymModel>",
         "Values for the variables that make every constraint hold, or `None` if there are none.",
         |args| {
-            let [constraints] = crate::exactly(args);
+            let [constraints] = exactly(args);
             solve(&list_terms(constraints, bool_term), None)
         },
     );
@@ -797,15 +816,15 @@ fn register_solving(env: &mut FunctionRegistry<NativeSpec>) {
             "Values for the variables that make every constraint hold with the objective as large as it can be, or `None` if there are none.",
         ),
     ] {
-        for objective_type in ["Z3Int", "Z3Real"] {
+        for objective_type in ["SymInt", "SymReal"] {
             declare(
                 env,
                 name,
-                format!("({objective_type}, [Z3Bool]) -> Option<Z3Model>"),
+                format!("({objective_type}, [SymBool]) -> Option<SymModel>"),
                 docs,
                 move |args| {
-                    let [objective, constraints] = crate::exactly(args);
-                    let objective = if objective_type == "Z3Int" {
+                    let [objective, constraints] = exactly(args);
+                    let objective = if objective_type == "SymInt" {
                         int_term(objective)
                     } else {
                         real_term(objective)?
@@ -820,11 +839,11 @@ fn register_solving(env: &mut FunctionRegistry<NativeSpec>) {
         declare(
             env,
             name,
-            "(Z3Model, Z3Int) -> Int",
+            "(SymModel, SymInt) -> Int",
             "The value of the integer term in the model.",
             |args| {
-                let [model, term] = crate::exactly(args);
-                match downcast::<Z3Model>(model).0.eval(&int_term(term))? {
+                let [model, term] = exactly(args);
+                match downcast::<SymModel>(model).0.eval(&int_term(term))? {
                     Literal::Int(int) => Ok(int_value_of(int)),
                     other => unreachable!("internal error: an integer term's value is {other}"),
                 }
@@ -833,11 +852,11 @@ fn register_solving(env: &mut FunctionRegistry<NativeSpec>) {
         declare(
             env,
             name,
-            "(Z3Model, Z3Real) -> Number",
+            "(SymModel, SymReal) -> Number",
             "The value of the real term in the model, an exact rational.",
             |args| {
-                let [model, term] = crate::exactly(args);
-                match downcast::<Z3Model>(model).0.eval(&*real_term(term)?)? {
+                let [model, term] = exactly(args);
+                match downcast::<SymModel>(model).0.eval(&*real_term(term)?)? {
                     Literal::Real(real) => Ok(Value::number(AdvancedNumber::rational(real))),
                     other => unreachable!("internal error: a real term's value is {other}"),
                 }
@@ -846,11 +865,11 @@ fn register_solving(env: &mut FunctionRegistry<NativeSpec>) {
         declare(
             env,
             name,
-            "(Z3Model, Z3Bool) -> Bool",
+            "(SymModel, SymBool) -> Bool",
             "The value of the boolean term in the model.",
             |args| {
-                let [model, term] = crate::exactly(args);
-                match downcast::<Z3Model>(model).0.eval(&bool_term(term))? {
+                let [model, term] = exactly(args);
+                match downcast::<SymModel>(model).0.eval(&bool_term(term))? {
                     Literal::Bool(bool) => Ok(Value::Bool(bool)),
                     other => unreachable!("internal error: a boolean term's value is {other}"),
                 }
@@ -865,7 +884,7 @@ fn register_solving(env: &mut FunctionRegistry<NativeSpec>) {
 /// need no solver.
 fn solve(constraints: &[Rc<Term>], objective: Option<(&str, Rc<Term>)>) -> Result<Value, VmError> {
     if constraints.is_empty() && objective.is_none() {
-        return Ok(Value::option(Some(opaque(Z3Model(Model::default())))));
+        return Ok(Value::option(Some(opaque(SymModel(Model::default())))));
     }
     let mut session = Session::start()?;
     for constraint in constraints {
@@ -876,7 +895,7 @@ fn solve(constraints: &[Rc<Term>], objective: Option<(&str, Rc<Term>)>) -> Resul
         session.command(&format!("({direction} {objective})"))?;
     }
     match session.check(&[])? {
-        Outcome::Sat => Ok(Value::option(Some(opaque(Z3Model(session.model()?))))),
+        Outcome::Sat => Ok(Value::option(Some(opaque(SymModel(session.model()?))))),
         Outcome::Unsat => Ok(Value::None),
     }
 }

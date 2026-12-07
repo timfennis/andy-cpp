@@ -1,4 +1,4 @@
-// min and max of Z3Int terms, two of them or a list, are terms too
+// min and max of SymInt terms, two of them or a list, are terms too
 let x = int_var("x");
 let y = int_var("y");
 let z = int_var("z");

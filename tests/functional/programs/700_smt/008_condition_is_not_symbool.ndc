@@ -3,4 +3,4 @@ let x = int_var("x");
 if x > 3 {
     print(1);
 }
-// expect-error: found Z3Bool but expected Bool
+// expect-error: found SymBool but expected Bool
