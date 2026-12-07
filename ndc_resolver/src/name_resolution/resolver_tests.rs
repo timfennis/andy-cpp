@@ -3,7 +3,7 @@ use super::{
 };
 use crate::symbols::{BindingKind, SymbolId};
 use itertools::Itertools;
-use ndc_core::{NodeId, StaticType};
+use ndc_core::{NodeId, TypeConstructors};
 use ndc_lexer::{Lexer, SourceId};
 use ndc_parser::Parser;
 
@@ -11,7 +11,7 @@ use ndc_parser::Parser;
 fn new_resolver<'a>(functions: impl IntoIterator<Item = &'a str>) -> NameResolver {
     NameResolver::new(
         functions.into_iter().map(|name| (name, None)),
-        StaticType::BUILTIN_TYPE_NAMES.iter().copied(),
+        TypeConstructors::builtin().names(),
     )
 }
 
@@ -1355,7 +1355,7 @@ fn natives_record_their_registry_slot() {
 fn an_intrinsic_is_a_native_with_its_registry_slot() {
     let mut resolver = NameResolver::new(
         [("len", None), ("cast", Some(ndc_core::Intrinsic::Cast))],
-        StaticType::BUILTIN_TYPE_NAMES.iter().copied(),
+        TypeConstructors::builtin().names(),
     );
     resolve_source(&mut resolver, "cast;").unwrap();
 
@@ -1370,7 +1370,7 @@ fn an_intrinsic_is_a_native_with_its_registry_slot() {
 fn a_function_declared_with_an_intrinsics_name_shadows_it_like_a_native() {
     let mut resolver = NameResolver::new(
         [("cast", Some(ndc_core::Intrinsic::Cast))],
-        StaticType::BUILTIN_TYPE_NAMES.iter().copied(),
+        TypeConstructors::builtin().names(),
     );
     let native_cast = builtin(&resolver, "cast");
     resolve_source(&mut resolver, "fn cast() { 1 } cast;").unwrap();

@@ -1,7 +1,7 @@
 use super::assignments::WriteTarget;
 use super::generics::{BodyStart, Generalizing};
 use super::solver::Constraint;
-use super::{Analyser, Returns};
+use super::{Analyser, NamedType, Returns};
 use crate::error::AnalysisError;
 use itertools::izip;
 use ndc_core::r#struct::{StructId, StructInfo};
@@ -93,7 +93,8 @@ impl Analyser {
                 } else {
                     StaticType::Error
                 };
-                self.type_parameter_vars.insert(symbol, var.clone());
+                self.type_names
+                    .insert(symbol, NamedType::Parameter(var.clone()));
                 var
             })
             .collect::<Vec<_>>();
@@ -472,8 +473,8 @@ impl Analyser {
         let info = Rc::clone(&self.struct_registry[struct_id]);
 
         let symbols = self.resolver.struct_symbols(id).clone();
-        self.struct_types
-            .insert(symbols.type_symbol, Rc::clone(&info));
+        self.type_names
+            .insert(symbols.type_symbol, NamedType::Struct(info.static_type()));
         self.types
             .declare(symbols.constructor, info.constructor_type());
         self.picks.variables.insert(id, symbols.constructor);

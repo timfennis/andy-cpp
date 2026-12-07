@@ -2,10 +2,10 @@
 //! are. In `xs.map(fn(x) => x + 1)`, the `+` waits for `x`'s type, which
 //! picking `map` settles from the type of `xs`.
 
-use super::Analyser;
 use super::calls::is_known_before;
 use super::function_values::{Choice, FunctionValue};
 use super::generics::redefinable_parameters;
+use super::{Analyser, NamedType};
 use crate::error::AnalysisError;
 use crate::overloads::{CallKind, Overloads, ResolvedCall, is_strictly_more_specific};
 use crate::types::{Listed, TypeVars};
@@ -2821,9 +2821,11 @@ impl Analyser {
             .map(|parameter| {
                 // While the body is checked, a type parameter is a variable,
                 // known by the name it's declared with.
-                self.type_parameter_vars
+                self.type_names
                     .iter()
-                    .find(|(_, var)| *var == parameter)
+                    .find(
+                        |(_, named)| matches!(named, NamedType::Parameter(var) if var == parameter),
+                    )
                     .map_or_else(
                         || self.vars.shown(parameter).to_string(),
                         |(&declared, _)| self.resolver.symbol_name(declared).to_string(),

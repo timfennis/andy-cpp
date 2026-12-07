@@ -5,12 +5,14 @@ mod node_id;
 mod signature;
 pub mod static_type;
 pub mod r#struct;
+mod type_constructor;
 
 pub use builtins::Builtins;
 pub use intrinsic::{Intrinsic, IntrinsicFunction, TUPLE_INDEX};
 pub use node_id::NodeId;
 pub use static_type::{StaticType, TypeVar};
 use std::slice::Iter;
+pub use type_constructor::{StaticTypeConstructionError, TypeConstructor, TypeConstructors};
 
 /// The natives a program can call, implemented in Rust, in the order they're
 /// registered, which is the order of their global slots.

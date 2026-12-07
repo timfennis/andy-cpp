@@ -1,7 +1,7 @@
 use crate::types::Unshared;
 use itertools::Itertools;
 use ndc_core::StaticType;
-use ndc_core::static_type::StaticTypeConstructionError;
+use ndc_core::StaticTypeConstructionError;
 use ndc_lexer::Span;
 use ndc_resolver::NameResolutionError;
 

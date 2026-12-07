@@ -85,127 +85,7 @@ pub enum StaticType {
     Deque(Box<Self>),
 }
 
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct StaticTypeConstructionError {
-    message: String,
-    help_text: String,
-}
-
-impl StaticTypeConstructionError {
-    fn new<M: Into<String>, H: Into<String>>(message: M, help_text: H) -> Self {
-        Self {
-            message: message.into(),
-            help_text: help_text.into(),
-        }
-    }
-
-    pub fn help_text(&self) -> &str {
-        &self.help_text
-    }
-}
-
-impl fmt::Display for StaticTypeConstructionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.message.fmt(f)
-    }
-}
-
 impl StaticType {
-    /// Every type name recognised by [`StaticType::from_name_and_args`].
-    /// Must stay in sync with its match arms; the unit test
-    /// `builtin_type_names_are_constructible` guards this.
-    pub const BUILTIN_TYPE_NAMES: &'static [&'static str] = &[
-        "Any",
-        "Never",
-        "Bool",
-        "Number",
-        "Float",
-        "Int",
-        "String",
-        "Option",
-        "Iterable",
-        "Range",
-        "RangeFrom",
-        "Lazy",
-        "MinHeap",
-        "MaxHeap",
-        "Deque",
-    ];
-
-    pub fn from_name_and_args(
-        name: &str,
-        args: Vec<Self>,
-    ) -> Result<Self, StaticTypeConstructionError> {
-        match name {
-            "Any" => Self::require_no_args(name, &args).map(|_| Self::Any),
-            "Never" => Self::require_no_args(name, &args).map(|_| Self::Never),
-            "Bool" => Self::require_no_args(name, &args).map(|_| Self::Bool),
-            "Number" => Self::require_no_args(name, &args).map(|_| Self::Number),
-            "Float" => Self::require_no_args(name, &args).map(|_| Self::Float),
-            "Int" => Self::require_no_args(name, &args).map(|_| Self::Int),
-            "String" => Self::require_no_args(name, &args).map(|_| Self::String),
-            "Range" => Self::require_no_args(name, &args).map(|_| Self::Range),
-            "RangeFrom" => Self::require_no_args(name, &args).map(|_| Self::RangeFrom),
-            "Option" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::Option(Box::new(elem)))
-            }
-            "Iterable" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::Iterable(Box::new(elem)))
-            }
-            "Iterator" => Err(StaticTypeConstructionError::new(
-                "unknown type `Iterator`",
-                "`enumerate`, `take` and the like give a list, and `xs.lazy` gives a `Lazy<T>`, which makes its elements as it's read.",
-            )),
-            "Lazy" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::Lazy(Box::new(elem)))
-            }
-            "MinHeap" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::MinHeap(Box::new(elem)))
-            }
-            "MaxHeap" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::MaxHeap(Box::new(elem)))
-            }
-            "Deque" => {
-                Self::require_exactly_one_arg(name, args).map(|elem| Self::Deque(Box::new(elem)))
-            }
-            _ => Err(StaticTypeConstructionError::new(
-                format!("unknown type `{name}`"),
-                "Use a valid type name in this annotation.",
-            )),
-        }
-    }
-
-    fn require_no_args(name: &str, args: &[Self]) -> Result<(), StaticTypeConstructionError> {
-        if args.is_empty() {
-            Ok(())
-        } else {
-            Err(StaticTypeConstructionError::new(
-                format!("type `{name}` does not take generic arguments"),
-                format!("Remove the generic arguments from `{name}`."),
-            ))
-        }
-    }
-
-    fn require_exactly_one_arg(
-        name: &str,
-        args: Vec<Self>,
-    ) -> Result<Self, StaticTypeConstructionError> {
-        let [arg] = Self::require_exactly_n_args(name, args)?;
-        Ok(arg)
-    }
-
-    fn require_exactly_n_args<const N: usize>(
-        name: &str,
-        args: Vec<Self>,
-    ) -> Result<[Self; N], StaticTypeConstructionError> {
-        args.try_into().map_err(|_err: Vec<Self>| {
-            StaticTypeConstructionError::new(
-                format!("type `{name}` expects exactly {N} generic arguments"),
-                format!("Use `{name}<...>` with {N} type arguments."),
-            )
-        })
-    }
-
     /// The type a value of either type has: the type itself when both are
     /// the same, and otherwise `Any`. `Never` has no values, so it joins as
     /// the other type. `[Int]` and `[Float]` join as `Any`, not as
@@ -952,29 +832,14 @@ mod test {
         assert!(!StaticType::String.overlaps(&seq_of(StaticType::Int)));
     }
 
-    // Every name in BUILTIN_TYPE_NAMES must be accepted by from_name_and_args
-    // for some argument count; a name that is only rejected as "unknown type"
-    // means the two lists have drifted apart.
-    #[test]
-    fn builtin_type_names_are_constructible() {
-        for name in StaticType::BUILTIN_TYPE_NAMES {
-            let constructible = (0..=2).any(|arg_count| {
-                StaticType::from_name_and_args(name, vec![StaticType::Any; arg_count]).is_ok()
-            });
-            assert!(
-                constructible,
-                "`{name}` is listed in BUILTIN_TYPE_NAMES but from_name_and_args rejects it"
-            );
-        }
-    }
-
     #[test]
     fn public_numeric_types_are_siblings() {
         assert!(!StaticType::Int.fits(&StaticType::Number));
         assert!(!StaticType::Float.fits(&StaticType::Number));
         assert_eq!(StaticType::Int.join(&StaticType::Float), StaticType::Any);
         assert_eq!(StaticType::Int.join(&StaticType::Number), StaticType::Any);
-        assert!(StaticType::from_name_and_args("Rational", vec![]).is_err());
-        assert!(StaticType::from_name_and_args("Complex", vec![]).is_err());
+        let types = crate::TypeConstructors::builtin();
+        assert!(types.get("Rational").is_none());
+        assert!(types.get("Complex").is_none());
     }
 }

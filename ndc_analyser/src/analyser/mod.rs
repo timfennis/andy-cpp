@@ -3,8 +3,10 @@ use crate::overloads::CallKind;
 use crate::types::{TypeTable, TypeVars};
 use ndc_analysis::Analysis;
 use ndc_core::collections::{HashMap, HashSet};
-use ndc_core::r#struct::{StructInfo, StructRegistry};
-use ndc_core::{Builtins, Intrinsic, NodeId, StaticType, TypeVar};
+use ndc_core::r#struct::StructRegistry;
+use ndc_core::{
+    Builtins, Intrinsic, NodeId, StaticType, TypeConstructor, TypeConstructors, TypeVar,
+};
 use ndc_layout::{Layout, Picks};
 use ndc_lexer::{NumericLiteral, Span};
 use ndc_parser::{Expression, ExpressionLocation, ForBody, ForIteration, TypeExpr};
@@ -71,10 +73,10 @@ pub struct Analyser {
     /// are variables while its body is analysed. Absent for a function
     /// that takes none.
     explicit_type_parameters: HashMap<SymbolId, Vec<StaticType>>,
-    /// What each type parameter a function declares stands for in its
-    /// declaration: a variable, which ends up a type parameter of the
-    /// function's type. Keyed by the type parameter's symbol.
-    type_parameter_vars: HashMap<SymbolId, StaticType>,
+    /// What each type name's symbol names: `Int` and `Option` name
+    /// built-in types, `Point` a struct, and `T` in `fn f<T>(x: T)` a type
+    /// parameter. Every type symbol the resolver declares has one.
+    type_names: HashMap<SymbolId, NamedType>,
     /// What a call just copied from a generic function, until the call is
     /// known to commit to it.
     pending: Pending,
@@ -148,9 +150,6 @@ pub struct Analyser {
     /// The nodes of `xs[i] op= v` whose read of `xs[i]` failed, so the
     /// write, which fails the same way, isn't reported again.
     failed_reads: HashSet<NodeId>,
-    /// What each struct's type symbol stands for, so `p: Point` lowers to
-    /// `Point`'s struct type. Every other type name is built in.
-    struct_types: HashMap<SymbolId, Rc<StructInfo>>,
     /// What each enclosing function returns with `return`, innermost last.
     /// Pushed on function entry, popped on exit.
     return_type_stack: Vec<Returns>,
@@ -171,6 +170,21 @@ pub struct Analyser {
     /// How many resolver scopes earlier batches created. The current batch's
     /// scopes come after them.
     laid_out_scopes: usize,
+}
+
+/// What a type name in an annotation names.
+#[derive(Debug, Clone)]
+pub(super) enum NamedType {
+    /// A built-in type, which makes its type from the type arguments written
+    /// after it: `Option` in `Option<Int>`.
+    Builtin(TypeConstructor),
+    /// A struct the program declares, which takes no type arguments: `p:
+    /// Point` is a `Point`.
+    Struct(StaticType),
+    /// A type parameter of a function the program declares, which takes no
+    /// type arguments: `T` in `fn f<T>(x: T)` stands for a variable, which
+    /// ends up a type parameter of the function's type.
+    Parameter(StaticType),
 }
 
 /// What a function returns.
@@ -218,10 +232,17 @@ impl Analyser {
     /// An analyser for programs that can call `builtins`. Their types are
     /// only asked for when a program uses them.
     pub fn with_builtins(builtins: Rc<dyn Builtins>) -> Self {
+        let builtin_types = TypeConstructors::builtin();
         let resolver = NameResolver::new(
             (0..builtins.count()).map(|slot| (builtins.name(slot), builtins.intrinsic(slot))),
-            StaticType::BUILTIN_TYPE_NAMES.iter().copied(),
+            builtin_types.names(),
         );
+        let type_names = resolver
+            .builtin_type_symbols()
+            .iter()
+            .copied()
+            .zip(builtin_types.iter().cloned().map(NamedType::Builtin))
+            .collect();
         let symbols = resolver.native_symbols();
         let any_index = (0..builtins.count())
             .find(|&slot| builtins.name(slot) == ndc_core::ANY_INDEX)
@@ -244,7 +265,7 @@ impl Analyser {
             waiting: BTreeMap::new(),
             schemes: HashMap::default(),
             explicit_type_parameters: HashMap::default(),
-            type_parameter_vars: HashMap::default(),
+            type_names,
             pending: Pending::default(),
             uses: Vec::new(),
             instances: HashMap::default(),
@@ -269,7 +290,6 @@ impl Analyser {
             failed_reads: HashSet::default(),
             early_picks: Vec::new(),
             struct_registry: StructRegistry::default(),
-            struct_types: HashMap::default(),
             return_type_stack: Vec::new(),
             loops: Vec::new(),
             function_statement: None,
@@ -413,10 +433,11 @@ impl Analyser {
     /// Resolves a syntactic type annotation to a `StaticType`: `Int` becomes
     /// `StaticType::Int`, `[Int]` becomes `StaticType::List(..)`,
     /// and a struct name becomes that struct's `StaticType::Struct`. The
-    /// resolver has already matched each name to its type symbol. A wrong
-    /// generic-argument count is reported as an analysis error at the
-    /// annotation's span, and the annotation is a failed check so the rest
-    /// of the program is still checked.
+    /// resolver has already matched each name to its type symbol, which
+    /// [`Self::type_names`] says the type of. A wrong generic-argument count
+    /// is reported as an analysis error at the annotation's span, and the
+    /// annotation is a failed check so the rest of the program is still
+    /// checked.
     fn lower_type_expr(&mut self, expr: &TypeExpr) -> StaticType {
         match expr {
             TypeExpr::List { element, .. } => {
@@ -454,28 +475,18 @@ impl Analyser {
                 let has_args = !args.is_empty();
                 let args = args.iter().map(|a| self.lower_type_expr(a)).collect();
                 let symbol = self.resolver.type_name_symbol(*id);
-                if let Some(parameter) = self.type_parameter_vars.get(&symbol) {
-                    if has_args {
-                        self.emit(AnalysisError::type_does_not_take_generic_args(name, *span));
-                        return StaticType::Error;
-                    }
-                    return parameter.clone();
-                }
-                match self.struct_types.get(&symbol) {
-                    Some(_) if has_args => {
-                        self.emit(AnalysisError::type_does_not_take_generic_args(name, *span));
-                        StaticType::Error
-                    }
-                    Some(info) => info.static_type(),
-                    // A built-in type: `from_name_and_args` checks its generic arity.
-                    None => match StaticType::from_name_and_args(name, args) {
-                        Ok(typ) => typ,
-                        Err(err) => {
-                            self.emit(AnalysisError::invalid_type_annotation(&err, *span));
-                            StaticType::Error
-                        }
+                let error = match &self.type_names[&symbol] {
+                    NamedType::Builtin(constructor) => match constructor.apply(args) {
+                        Ok(typ) => return typ,
+                        Err(err) => AnalysisError::invalid_type_annotation(&err, *span),
                     },
-                }
+                    NamedType::Struct(_) | NamedType::Parameter(_) if has_args => {
+                        AnalysisError::type_does_not_take_generic_args(name, *span)
+                    }
+                    NamedType::Struct(typ) | NamedType::Parameter(typ) => return typ.clone(),
+                };
+                self.emit(error);
+                StaticType::Error
             }
         }
     }

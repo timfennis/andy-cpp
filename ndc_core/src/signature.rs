@@ -1,7 +1,8 @@
 //! Built-in function signatures written in the language's own type syntax,
 //! such as `<T>([T], T) -> Option<T>`.
 
-use crate::StaticType;
+use crate::type_constructor::StaticTypeConstructionError;
+use crate::{StaticType, TypeConstructors};
 
 impl StaticType {
     /// The function type a built-in's signature describes:
@@ -17,9 +18,18 @@ impl StaticType {
     /// spread into it, and each is spread into a parameter: `<..A,
     /// ..B>((..A), (..B)) -> (..A, ..B)` concatenates two tuples.
     pub fn signature(text: &str) -> Result<Self, String> {
+        TypeConstructors::builtin().signature(text)
+    }
+}
+
+impl TypeConstructors {
+    /// [`StaticType::signature`], where a name other than a type parameter
+    /// is one of these types.
+    pub fn signature(&self, text: &str) -> Result<StaticType, String> {
         let mut parser = SignatureParser {
             tokens: tokenize(text)?,
             position: 0,
+            types: self,
             generics: Vec::new(),
             spreads: Vec::new(),
         };
@@ -27,7 +37,7 @@ impl StaticType {
         if let Some(token) = parser.peek() {
             return Err(format!("unexpected '{token}' after the signature"));
         }
-        if let Self::Function {
+        if let StaticType::Function {
             parameters: Some(parameters),
             ..
         } = &signature
@@ -120,6 +130,8 @@ fn tokenize(text: &str) -> Result<Vec<&str>, String> {
 struct SignatureParser<'a> {
     tokens: Vec<&'a str>,
     position: usize,
+    /// The types it can name besides its type parameters.
+    types: &'a TypeConstructors,
     /// The type parameters the signature declared, such as `T` in `<T>`.
     generics: Vec<&'a str>,
     /// The ones of them declared as `..R`, which stand for a tuple type
@@ -286,7 +298,11 @@ impl<'a> SignatureParser<'a> {
                 } else {
                     Vec::new()
                 };
-                StaticType::from_name_and_args(name, arguments).map_err(|error| error.to_string())
+                self.types
+                    .get(name)
+                    .ok_or_else(|| StaticTypeConstructionError::unknown(name))
+                    .and_then(|constructor| constructor.apply(arguments))
+                    .map_err(|error| error.to_string())
             }
         }
     }
