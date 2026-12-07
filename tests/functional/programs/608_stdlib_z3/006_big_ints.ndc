@@ -1,0 +1,5 @@
+// Z3 integers have no bounds, and a value past 64 bits comes back as a big Int
+let x = int_var("x");
+let m = solve([x == z3(9223372036854775807) * 2]).unwrap;
+print(m[x]);
+// expect-output: 18446744073709551614

@@ -1,0 +1,4 @@
+// solve gives None for constraints nothing satisfies
+let x = int_var("x");
+print(solve([x > 5, x < 3]));
+// expect-output: None

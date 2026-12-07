@@ -48,6 +48,10 @@ pub enum TypeCtor {
         id: StructId,
         name: Box<str>,
     },
+    /// A type a native library defines, which the language knows only by
+    /// name: `Z3Int` is a term of the Z3 solver. Its values are
+    /// `Object::Opaque`, and only the natives that take it look inside.
+    Opaque(&'static str),
 }
 
 impl TypeCtor {
@@ -63,7 +67,8 @@ impl TypeCtor {
             | Self::String
             | Self::Range
             | Self::RangeFrom
-            | Self::Struct { .. } => 0,
+            | Self::Struct { .. }
+            | Self::Opaque(_) => 0,
             Self::Option
             | Self::Iterable
             | Self::List
@@ -96,6 +101,7 @@ impl TypeCtor {
             Self::Deque => "Deque",
             Self::Map => "Map",
             Self::Struct { name, .. } => name,
+            Self::Opaque(name) => name,
         }
     }
 }
@@ -129,6 +135,10 @@ impl NamedType {
         ("MinHeap", Self::Constructor(TypeCtor::MinHeap)),
         ("MaxHeap", Self::Constructor(TypeCtor::MaxHeap)),
         ("Deque", Self::Constructor(TypeCtor::Deque)),
+        ("Z3Int", Self::Constructor(TypeCtor::Opaque("Z3Int"))),
+        ("Z3Real", Self::Constructor(TypeCtor::Opaque("Z3Real"))),
+        ("Z3Bool", Self::Constructor(TypeCtor::Opaque("Z3Bool"))),
+        ("Z3Model", Self::Constructor(TypeCtor::Opaque("Z3Model"))),
     ];
 
     /// The type names every program has, in the order the name resolver

@@ -1,0 +1,12 @@
+// == and != on tuples of terms are constraints on every position
+let x = int_var("x");
+let y = int_var("y");
+let z = int_var("z");
+let p = (x, y);
+let m = solve([p == (1, 2), (x, y, z) != (1, 2, 3), (z, 1) == (5 - x, x)]).unwrap;
+print(m[x], m[y], m[z]);
+print((x, 1) == (2, y));
+print((1, 2) == (1, 2));
+// expect-output: 1 2 4
+// expect-output: (and (= x 2) (= 1 y))
+// expect-output: true

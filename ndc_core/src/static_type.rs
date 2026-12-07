@@ -150,6 +150,12 @@ impl StaticType {
         Self::plain(TypeCtor::Struct { id, name })
     }
 
+    /// The opaque type a native library defines named `name`.
+    #[must_use]
+    pub fn opaque(name: &'static str) -> Self {
+        Self::plain(TypeCtor::Opaque(name))
+    }
+
     /// The type a value of either type has: the type itself when both are
     /// the same, and otherwise `Any`. `Never` has no values, so it joins as
     /// the other type. `[Int]` and `[Float]` join as `Any`, not as

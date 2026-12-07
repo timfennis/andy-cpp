@@ -1,0 +1,19 @@
+// Z3Real terms are exact rationals, and a model gives them back as Numbers
+let a = real_var("a");
+let b = real_var("b");
+let n = int_var("n");
+let m = solve([2 * a == 1, b == a / 3 + n, n == 2, a < b]).unwrap;
+print(m[a], m[b], m[a] * 6);
+let p = (a, b);
+let q = solve([2 * p == (1, 5) + (0, 2), p != (0, 0)]).unwrap;
+print(q[a], q[b]);
+print(solve([a * a == 2, a > 0]) == None);
+print(maximize(a, [a + b == 10, b >= z3(Number(7) / 2)]).unwrap[a]);
+print(solve([a == z3(Number(10) ^ 30) / 7]).unwrap[a]);
+print(max(a, 1), to_real(n) + 1);
+// expect-output: 1/2 13/6 3
+// expect-output: 1/2 7/2
+// expect-output: false
+// expect-output: 13/2
+// expect-output: 1000000000000000000000000000000/7
+// expect-output: (ite (>= a 1.0) a 1.0) (+ (to_real n) 1.0)

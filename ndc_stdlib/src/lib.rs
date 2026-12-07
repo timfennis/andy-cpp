@@ -25,6 +25,8 @@ pub mod rand;
 pub mod regex;
 #[cfg(feature = "serde")]
 pub mod serde;
+#[cfg(feature = "z3")]
+pub mod z3;
 
 pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
     aoc::register(env);
@@ -53,6 +55,8 @@ pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
     string::register(env);
     value::register(env);
     vector::register(env);
+    #[cfg(feature = "z3")]
+    z3::register(env);
 }
 
 /// The `N` arguments of a native that takes `N`, as an array to take apart:

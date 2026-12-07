@@ -1,0 +1,6 @@
+// a constraint isn't a Bool: an if can't branch on one
+let x = int_var("x");
+if x > 3 {
+    print(1);
+}
+// expect-error: found Z3Bool but expected Bool

@@ -1,12 +1,14 @@
 mod function;
 mod number;
 mod numeric;
+mod opaque;
 mod range;
 mod string;
 
 pub use function::*;
 pub use number::{AdvancedNumber, BinaryOperatorError, ExactFraction, NumberToFloatError};
 pub use numeric::{NumericMode, NumericRef};
+pub use opaque::OpaqueValue;
 pub use range::{Ints, Range, RangeFrom, Walk};
 pub use string::VmString;
 
@@ -148,6 +150,8 @@ pub enum Object {
     Deque(RefCell<VecDeque<Value>>),
     MinHeap(RefCell<BinaryHeap<Reverse<OrdValue>>>),
     MaxHeap(RefCell<BinaryHeap<OrdValue>>),
+    /// A value of a type a native library defines, such as a Z3 term.
+    Opaque(Rc<dyn OpaqueValue>),
 }
 
 /// Newtype wrapper around `Value` that imposes a total order so values can be
@@ -234,7 +238,7 @@ impl Value {
             Self::Object(object) => match object.as_ref() {
                 Object::Tuple(values) => values.iter().all(Self::is_immutable),
                 Object::Some(value) => value.is_immutable(),
-                Object::Range(_) | Object::RangeFrom(_) => true,
+                Object::Range(_) | Object::RangeFrom(_) | Object::Opaque(_) => true,
                 Object::String(_)
                 | Object::List(_)
                 | Object::Map { .. }
@@ -901,11 +905,12 @@ impl Object {
             Self::Lazy(lazy) => Rc::new(Self::Lazy(
                 lazy.deep_copy_source(|source| source.deep_copy_with(copies)),
             )),
-            // A function or range is shared: neither can change. A lazy
-            // cursor is never a program's value.
+            // A function, range or opaque value is shared: none can change.
+            // A lazy cursor is never a program's value.
             Self::Function(_)
             | Self::Range(_)
             | Self::RangeFrom(_)
+            | Self::Opaque(_)
             | Self::Cursor(_)
             | Self::LazyCursor(_) => Rc::clone(object),
         };
@@ -1012,6 +1017,7 @@ impl Object {
             Self::MinHeap(_) => StaticType::min_heap(StaticType::Any),
             Self::MaxHeap(_) => StaticType::max_heap(StaticType::Any),
             Self::Struct { info, .. } => info.static_type(),
+            Self::Opaque(value) => StaticType::opaque(value.type_name()),
         }
     }
 
@@ -1064,6 +1070,7 @@ impl fmt::Display for Object {
 /// displaying already.
 fn display_contents(object: &Object, f: &mut Formatter<'_>) -> fmt::Result {
     match object {
+        Object::Opaque(value) => value.fmt(f),
         Object::Some(v) => write!(f, "Some({v:?})"),
         // Strings display without quotes at the top level.
         Object::String(s) => write!(f, "{}", s.borrow()),
@@ -1176,6 +1183,7 @@ impl fmt::Debug for Object {
             Self::Deque(d) => write!(f, "Deque(len={})", d.borrow().len()),
             Self::MinHeap(h) => write!(f, "MinHeap(len={})", h.borrow().len()),
             Self::MaxHeap(h) => write!(f, "MaxHeap(len={})", h.borrow().len()),
+            Self::Opaque(value) => value.fmt(f),
             Self::Struct { info, fields } => {
                 let values = fields.borrow();
                 let mut s = f.debug_struct(&info.name);
@@ -1384,6 +1392,7 @@ impl PartialEq for Object {
             // address is equivalent to comparing the outer Rc pointers.
             (Self::MinHeap(a), Self::MinHeap(b)) => std::ptr::eq(a, b),
             (Self::MaxHeap(a), Self::MaxHeap(b)) => std::ptr::eq(a, b),
+            (Self::Opaque(a), Self::Opaque(b)) => a.equals(b.as_ref()),
             _ => false,
         }
     }
@@ -1468,6 +1477,10 @@ impl Hash for Object {
             Self::RangeFrom(range) => {
                 state.write_u8(17);
                 range.hash(state);
+            }
+            Self::Opaque(value) => {
+                state.write_u8(20);
+                value.hash(state);
             }
             Self::Struct { info, fields } => {
                 state.write_u8(15);
