@@ -1,0 +1,5 @@
+// a model can solve for an irrational value, but it can't give it back as a Number
+let a = real_var("a");
+let m = solve([a * a == 2, a > 0]).unwrap;
+print(m[a]);
+// expect-error: isn't a rational Andy C++ can hold

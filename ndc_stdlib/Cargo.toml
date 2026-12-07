@@ -17,7 +17,6 @@ rand = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }
 tap = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
-z3 = { version = "0.25.0", optional = true, features = ["num"] }
 
 # Crypto
 md5 = { version = "0.8.1", optional = true }
@@ -32,4 +31,3 @@ crypto = ["dep:md5", "dep:sha1"]
 rand = ["dep:rand", "dep:tap"]
 regex = ["dep:regex"]
 serde = ["dep:serde_json"]
-z3 = ["dep:z3"]

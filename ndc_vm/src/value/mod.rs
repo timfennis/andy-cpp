@@ -150,7 +150,7 @@ pub enum Object {
     Deque(RefCell<VecDeque<Value>>),
     MinHeap(RefCell<BinaryHeap<Reverse<OrdValue>>>),
     MaxHeap(RefCell<BinaryHeap<OrdValue>>),
-    /// A value of a type a native library defines, such as a Z3 term.
+    /// A value of a type a native library defines, such as a solver's term.
     Opaque(Rc<dyn OpaqueValue>),
 }
 

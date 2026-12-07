@@ -219,15 +219,16 @@ impl Analyser {
     pub fn with_builtins(builtins: Rc<dyn Builtins>) -> Self {
         let resolver = NameResolver::new(
             (0..builtins.count()).map(|slot| (builtins.name(slot), builtins.intrinsic(slot))),
-            NamedType::builtin_names(),
+            NamedType::builtin_names().chain(builtins.opaque_types().iter().copied()),
         );
         let type_names = resolver
             .builtin_type_symbols()
             .iter()
             .map(|&symbol| {
                 let name = resolver.symbol_name(symbol);
-                let named = NamedType::builtin(name).expect("the resolver declares built-in types");
-                (symbol, named.clone())
+                let named = NamedType::builtin_or_opaque(name, builtins.opaque_types())
+                    .expect("the resolver declares built-in and opaque types");
+                (symbol, named)
             })
             .collect();
         let symbols = resolver.native_symbols();

@@ -48,8 +48,8 @@ pub enum TypeCtor {
         id: StructId,
         name: Box<str>,
     },
-    /// A type a native library defines, which the language knows only by
-    /// name: `Z3Int` is a term of the Z3 solver. Its values are
+    /// A type a native library declares, which the language knows only by
+    /// name. Its values are
     /// `Object::Opaque`, and only the natives that take it look inside.
     Opaque(&'static str),
 }
@@ -135,10 +135,6 @@ impl NamedType {
         ("MinHeap", Self::Constructor(TypeCtor::MinHeap)),
         ("MaxHeap", Self::Constructor(TypeCtor::MaxHeap)),
         ("Deque", Self::Constructor(TypeCtor::Deque)),
-        ("Z3Int", Self::Constructor(TypeCtor::Opaque("Z3Int"))),
-        ("Z3Real", Self::Constructor(TypeCtor::Opaque("Z3Real"))),
-        ("Z3Bool", Self::Constructor(TypeCtor::Opaque("Z3Bool"))),
-        ("Z3Model", Self::Constructor(TypeCtor::Opaque("Z3Model"))),
     ];
 
     /// The type names every program has, in the order the name resolver
@@ -154,6 +150,16 @@ impl NamedType {
             .iter()
             .find(|(builtin, _)| *builtin == name)
             .map(|(_, named)| named)
+    }
+
+    /// What `name` names if it's a built-in type name or one of the
+    /// `opaque` types the natives declare.
+    #[must_use]
+    pub fn builtin_or_opaque(name: &str, opaque: &[&'static str]) -> Option<Self> {
+        Self::builtin(name).cloned().or_else(|| {
+            let opaque = opaque.iter().find(|it| **it == name)?;
+            Some(Self::Constructor(TypeCtor::Opaque(opaque)))
+        })
     }
 
     /// The type `name`, which names this, names with the type arguments

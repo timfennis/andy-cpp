@@ -16,6 +16,7 @@ pub mod sequence;
 pub mod string;
 pub mod value;
 pub mod vector;
+pub mod z3;
 
 #[cfg(feature = "crypto")]
 pub mod crypto;
@@ -25,8 +26,6 @@ pub mod rand;
 pub mod regex;
 #[cfg(feature = "serde")]
 pub mod serde;
-#[cfg(feature = "z3")]
-pub mod z3;
 
 pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
     aoc::register(env);
@@ -55,7 +54,6 @@ pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
     string::register(env);
     value::register(env);
     vector::register(env);
-    #[cfg(feature = "z3")]
     z3::register(env);
 }
 
