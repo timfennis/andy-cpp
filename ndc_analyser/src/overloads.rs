@@ -321,9 +321,12 @@ mod tests {
     // isn't reached.
     #[test]
     fn a_variable_holding_a_function_ends_the_search() {
-        let (mut types, fns) = table(vec![fn_type(vec![StaticType::Int], StaticType::Int)]);
+        let (mut types, fns) = table(vec![fn_type(vec![StaticType::int()], StaticType::int())]);
         let variable = symbol(BindingKind::Plain);
-        types.declare(variable, fn_type(vec![StaticType::String], StaticType::Int));
+        types.declare(
+            variable,
+            fn_type(vec![StaticType::string()], StaticType::int()),
+        );
         let candidates = candidates(&[&[fns[0], variable]]);
 
         SYMBOLS.with_borrow(|table| {
@@ -338,9 +341,12 @@ mod tests {
 
     #[test]
     fn a_variable_ending_the_search_hides_only_the_functions_further_out() {
-        let (mut types, fns) = table(vec![fn_type(vec![StaticType::Int], StaticType::Int)]);
+        let (mut types, fns) = table(vec![fn_type(vec![StaticType::int()], StaticType::int())]);
         let variable = symbol(BindingKind::Plain);
-        types.declare(variable, fn_type(vec![StaticType::String], StaticType::Int));
+        types.declare(
+            variable,
+            fn_type(vec![StaticType::string()], StaticType::int()),
+        );
 
         SYMBOLS.with_borrow(|table| {
             let vars = TypeVars::default();
@@ -353,9 +359,9 @@ mod tests {
     // Any plain binding ends the search, whatever its type.
     #[test]
     fn a_variable_ends_the_search_whatever_its_type() {
-        let (mut types, fns) = table(vec![fn_type(vec![StaticType::Int], StaticType::Int)]);
+        let (mut types, fns) = table(vec![fn_type(vec![StaticType::int()], StaticType::int())]);
         let variable = symbol(BindingKind::Plain);
-        types.declare(variable, StaticType::Int);
+        types.declare(variable, StaticType::int());
         let candidates = candidates(&[&[variable], &[fns[0]]]);
 
         SYMBOLS.with_borrow(|table| {

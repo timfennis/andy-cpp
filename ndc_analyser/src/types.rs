@@ -192,10 +192,10 @@ mod tests {
     fn an_attempt_keeps_what_it_settled_only_when_it_succeeds() {
         let mut vars = TypeVars::default();
         let var = vars.fresh();
-        assert!(!vars.attempt(|vars| vars.unify(&var, &StaticType::Int) && false));
+        assert!(!vars.attempt(|vars| vars.unify(&var, &StaticType::int()) && false));
         assert_eq!(vars.resolve(&var), var);
-        assert!(vars.attempt(|vars| vars.unify(&var, &StaticType::Int)));
-        assert_eq!(vars.resolve(&var), StaticType::Int);
+        assert!(vars.attempt(|vars| vars.unify(&var, &StaticType::int())));
+        assert_eq!(vars.resolve(&var), StaticType::int());
     }
 
     #[test]
@@ -204,7 +204,7 @@ mod tests {
         let var = vars.fresh();
         let made = vars.probe(|vars| {
             vars.fresh();
-            vars.unify(&var, &StaticType::Int)
+            vars.unify(&var, &StaticType::int())
         });
         assert!(made);
         assert_eq!(vars.resolve(&var), var);
@@ -225,7 +225,7 @@ mod tests {
         };
         let left = vars.leave_level(body);
         vars.probe(|vars| {
-            assert!(vars.unify(&StaticType::Var(literal), &StaticType::Int));
+            assert!(vars.unify(&StaticType::Var(literal), &StaticType::int()));
             vars.close_body_literals(left);
         });
         // The rollback unsettled it, so it's still a literal to settle, and
@@ -242,7 +242,7 @@ mod tests {
             unreachable!("a literal's type is a variable");
         };
         let left = vars.leave_level(body);
-        assert!(vars.unify(&settled, &StaticType::Int));
+        assert!(vars.unify(&settled, &StaticType::int()));
         vars.close_body_literals(left);
         assert_eq!(vars.literals, vec![vec![open]]);
     }
@@ -252,7 +252,7 @@ mod tests {
         let mut vars = TypeVars::default();
         for _ in 0..100 {
             let literal = vars.fresh_number(span());
-            assert!(vars.unify(&literal, &StaticType::Int));
+            assert!(vars.unify(&literal, &StaticType::int()));
         }
         let listed = |vars: &TypeVars| vars.literals.iter().map(Vec::len).sum::<usize>();
         vars.probe(TypeVars::prune_literals);
@@ -294,16 +294,16 @@ mod tests {
     fn a_number_literal_is_a_number_or_any() {
         let mut vars = TypeVars::default();
         for typ in [
-            StaticType::Int,
-            StaticType::Float,
-            StaticType::Number,
+            StaticType::int(),
+            StaticType::float(),
+            StaticType::number(),
             StaticType::Any,
         ] {
             let literal = vars.fresh_number(span());
             assert!(vars.try_unify(&literal, &typ), "{typ}");
         }
         let literal = vars.fresh_number(span());
-        assert!(!vars.try_unify(&literal, &StaticType::String));
+        assert!(!vars.try_unify(&literal, &StaticType::string()));
     }
 
     #[test]
@@ -311,13 +311,13 @@ mod tests {
         let mut vars = TypeVars::default();
         let number = vars.fresh_number(span());
         let element = vars.fresh_holding(
-            vec![(number.clone(), span()), (StaticType::Float, span())],
+            vec![(number.clone(), span()), (StaticType::float(), span())],
             span(),
         );
-        assert!(!vars.try_unify(&element, &StaticType::String));
-        assert!(vars.try_unify(&element, &StaticType::Float));
+        assert!(!vars.try_unify(&element, &StaticType::string()));
+        assert!(vars.try_unify(&element, &StaticType::float()));
         // Holding a Float made the number a Float too.
-        assert_eq!(vars.resolve(&number), StaticType::Float);
+        assert_eq!(vars.resolve(&number), StaticType::float());
     }
 
     #[test]
@@ -328,27 +328,28 @@ mod tests {
         vars.probe(|vars| {
             assert!(vars.unify(&literal, &other));
             // `other` is the literal now, so it can't be a String.
-            assert!(!vars.try_unify(&other, &StaticType::String));
+            assert!(!vars.try_unify(&other, &StaticType::string()));
         });
-        assert!(vars.try_unify(&other, &StaticType::String));
+        assert!(vars.try_unify(&other, &StaticType::string()));
     }
 
     #[test]
     fn a_literal_defaults_to_what_its_values_share() {
         let mut vars = TypeVars::default();
         let number = vars.fresh_number(span());
-        let StaticType::Var(element) =
-            vars.fresh_holding(vec![(number, span()), (StaticType::Float, span())], span())
-        else {
+        let StaticType::Var(element) = vars.fresh_holding(
+            vec![(number, span()), (StaticType::float(), span())],
+            span(),
+        ) else {
             unreachable!("a literal's type is a variable");
         };
         assert_eq!(
             vars.literal_defaults(element),
-            Some(vec![StaticType::Float])
+            Some(vec![StaticType::float()])
         );
         // Values that share no type are an error.
         let StaticType::Var(mixed) = vars.fresh_holding(
-            vec![(StaticType::String, span()), (StaticType::Int, span())],
+            vec![(StaticType::string(), span()), (StaticType::int(), span())],
             span(),
         ) else {
             unreachable!("a literal's type is a variable");
@@ -359,7 +360,7 @@ mod tests {
         assert_eq!(unshared.len(), 1);
         assert_eq!(
             (&unshared[0].first.0, &unshared[0].second.0),
-            (&StaticType::String, &StaticType::Int)
+            (&StaticType::string(), &StaticType::int())
         );
     }
 }

@@ -3,8 +3,8 @@ use crate::overloads::CallKind;
 use crate::types::{TypeTable, TypeVars};
 use ndc_analysis::Analysis;
 use ndc_core::collections::{HashMap, HashSet};
-use ndc_core::r#struct::{StructInfo, StructRegistry};
-use ndc_core::{Builtins, Intrinsic, NodeId, StaticType, TypeVar};
+use ndc_core::r#struct::StructRegistry;
+use ndc_core::{Builtins, Intrinsic, NamedType, NodeId, StaticType, TypeCtor, TypeVar};
 use ndc_layout::{Layout, Picks};
 use ndc_lexer::{NumericLiteral, Span};
 use ndc_parser::{Expression, ExpressionLocation, ForBody, ForIteration, TypeExpr};
@@ -71,10 +71,12 @@ pub struct Analyser {
     /// are variables while its body is analysed. Absent for a function
     /// that takes none.
     explicit_type_parameters: HashMap<SymbolId, Vec<StaticType>>,
-    /// What each type parameter a function declares stands for in its
-    /// declaration: a variable, which ends up a type parameter of the
-    /// function's type. Keyed by the type parameter's symbol.
-    type_parameter_vars: HashMap<SymbolId, StaticType>,
+    /// What each type name's symbol names: `Int` and `Option` name built-in
+    /// constructors, `Point` the constructor of a struct the program
+    /// declares, and `T` in `fn f<T>(x: T)` a variable while the function is
+    /// analysed, which ends up a type parameter of its type. Every type
+    /// symbol the resolver declares has one.
+    type_names: HashMap<SymbolId, NamedType>,
     /// What a call just copied from a generic function, until the call is
     /// known to commit to it.
     pending: Pending,
@@ -148,9 +150,6 @@ pub struct Analyser {
     /// The nodes of `xs[i] op= v` whose read of `xs[i]` failed, so the
     /// write, which fails the same way, isn't reported again.
     failed_reads: HashSet<NodeId>,
-    /// What each struct's type symbol stands for, so `p: Point` lowers to
-    /// `Point`'s struct type. Every other type name is built in.
-    struct_types: HashMap<SymbolId, Rc<StructInfo>>,
     /// What each enclosing function returns with `return`, innermost last.
     /// Pushed on function entry, popped on exit.
     return_type_stack: Vec<Returns>,
@@ -220,8 +219,17 @@ impl Analyser {
     pub fn with_builtins(builtins: Rc<dyn Builtins>) -> Self {
         let resolver = NameResolver::new(
             (0..builtins.count()).map(|slot| (builtins.name(slot), builtins.intrinsic(slot))),
-            StaticType::BUILTIN_TYPE_NAMES.iter().copied(),
+            NamedType::builtin_names(),
         );
+        let type_names = resolver
+            .builtin_type_symbols()
+            .iter()
+            .map(|&symbol| {
+                let name = resolver.symbol_name(symbol);
+                let named = NamedType::builtin(name).expect("the resolver declares built-in types");
+                (symbol, named.clone())
+            })
+            .collect();
         let symbols = resolver.native_symbols();
         let any_index = (0..builtins.count())
             .find(|&slot| builtins.name(slot) == ndc_core::ANY_INDEX)
@@ -244,7 +252,7 @@ impl Analyser {
             waiting: BTreeMap::new(),
             schemes: HashMap::default(),
             explicit_type_parameters: HashMap::default(),
-            type_parameter_vars: HashMap::default(),
+            type_names,
             pending: Pending::default(),
             uses: Vec::new(),
             instances: HashMap::default(),
@@ -269,7 +277,6 @@ impl Analyser {
             failed_reads: HashSet::default(),
             early_picks: Vec::new(),
             struct_registry: StructRegistry::default(),
-            struct_types: HashMap::default(),
             return_type_stack: Vec::new(),
             loops: Vec::new(),
             function_statement: None,
@@ -407,29 +414,25 @@ impl Analyser {
     /// Bool variable. In `fn g(c) => if c { 1 } else { 2 }`, `c` is a Bool.
     fn analyse_condition(&mut self, condition: &ExpressionLocation) {
         let typ = self.analyse_expr(condition);
-        self.check_write(&StaticType::Bool, &typ, condition.span);
+        self.check_write(&StaticType::bool(), &typ, condition.span);
     }
 
     /// Resolves a syntactic type annotation to a `StaticType`: `Int` becomes
-    /// `StaticType::Int`, `[Int]` becomes `StaticType::List(..)`,
-    /// and a struct name becomes that struct's `StaticType::Struct`. The
-    /// resolver has already matched each name to its type symbol. A wrong
-    /// generic-argument count is reported as an analysis error at the
-    /// annotation's span, and the annotation is a failed check so the rest
-    /// of the program is still checked.
+    /// `StaticType::int()`, `[Int]` becomes `StaticType::list(…)`, and a
+    /// struct name becomes that struct's type. The resolver has already
+    /// matched each name to its type symbol, which [`Self::type_names`] says
+    /// what it names. A wrong generic-argument count is reported as an
+    /// analysis error at the annotation's span, and the annotation is a
+    /// failed check so the rest of the program is still checked.
     fn lower_type_expr(&mut self, expr: &TypeExpr) -> StaticType {
         match expr {
-            TypeExpr::List { element, .. } => {
-                StaticType::List(Box::new(self.lower_type_expr(element)))
-            }
-            TypeExpr::Map { key, value, .. } => StaticType::Map {
-                key: Box::new(self.lower_type_expr(key)),
-                value: Box::new(
-                    value
-                        .as_ref()
-                        .map_or_else(StaticType::unit, |v| self.lower_type_expr(v)),
-                ),
-            },
+            TypeExpr::List { element, .. } => StaticType::list(self.lower_type_expr(element)),
+            TypeExpr::Map { key, value, .. } => StaticType::map(
+                self.lower_type_expr(key),
+                value
+                    .as_ref()
+                    .map_or_else(StaticType::unit, |v| self.lower_type_expr(v)),
+            ),
             TypeExpr::Tuple { elements, .. } => {
                 StaticType::Tuple(elements.iter().map(|e| self.lower_type_expr(e)).collect())
             }
@@ -451,30 +454,14 @@ impl Analyser {
                 span,
                 id,
             } => {
-                let has_args = !args.is_empty();
                 let args = args.iter().map(|a| self.lower_type_expr(a)).collect();
                 let symbol = self.resolver.type_name_symbol(*id);
-                if let Some(parameter) = self.type_parameter_vars.get(&symbol) {
-                    if has_args {
-                        self.emit(AnalysisError::type_does_not_take_generic_args(name, *span));
-                        return StaticType::Error;
-                    }
-                    return parameter.clone();
-                }
-                match self.struct_types.get(&symbol) {
-                    Some(_) if has_args => {
-                        self.emit(AnalysisError::type_does_not_take_generic_args(name, *span));
+                match self.type_names[&symbol].apply(name, args) {
+                    Ok(typ) => typ,
+                    Err(err) => {
+                        self.emit(AnalysisError::invalid_type_annotation(&err, *span));
                         StaticType::Error
                     }
-                    Some(info) => info.static_type(),
-                    // A built-in type: `from_name_and_args` checks its generic arity.
-                    None => match StaticType::from_name_and_args(name, args) {
-                        Ok(typ) => typ,
-                        Err(err) => {
-                            self.emit(AnalysisError::invalid_type_annotation(&err, *span));
-                            StaticType::Error
-                        }
-                    },
                 }
             }
         }
@@ -526,7 +513,7 @@ impl Analyser {
         // that can never succeed is an error like `cast`: it would always be
         // `None`.
         if optional {
-            StaticType::Option(Box::new(target))
+            StaticType::option(target)
         } else {
             target
         }
@@ -559,11 +546,13 @@ impl Analyser {
     /// `typ`, reporting each `Iterable<T>` in it, which becomes the type of
     /// a failed check.
     fn without_iterables(&mut self, typ: StaticType, span: Span) -> StaticType {
-        if !typ.contains(&|part| matches!(part, StaticType::Iterable(_))) {
+        if !typ.contains(&|part| matches!(part, StaticType::Named(TypeCtor::Iterable, _))) {
             return typ;
         }
         self.emit(AnalysisError::iterable_in_an_annotation(span));
-        typ.replace(&|part| matches!(part, StaticType::Iterable(_)).then_some(StaticType::Error))
+        typ.replace(&|part| {
+            matches!(part, StaticType::Named(TypeCtor::Iterable, _)).then_some(StaticType::Error)
+        })
     }
 
     /// Analyses a top-level statement. Names resolve first. A name nothing
@@ -628,17 +617,17 @@ impl Analyser {
         }: &ExpressionLocation,
     ) -> StaticType {
         match expression {
-            Expression::BoolLiteral(_) => StaticType::Bool,
+            Expression::BoolLiteral(_) => StaticType::bool(),
             // What `None`, `[]` and `%{}` hold is only known from later uses.
-            Expression::NoneLiteral => StaticType::Option(Box::new(self.vars.fresh_contents())),
-            Expression::StringLiteral(_) => StaticType::String,
+            Expression::NoneLiteral => StaticType::option(self.vars.fresh_contents()),
+            Expression::StringLiteral(_) => StaticType::string(),
             Expression::NumericLiteral(NumericLiteral::Int64(_)) => self.vars.fresh_number(*span),
-            Expression::NumericLiteral(NumericLiteral::Float64(_)) => StaticType::Float,
+            Expression::NumericLiteral(NumericLiteral::Float64(_)) => StaticType::float(),
             Expression::NumericLiteral(
                 NumericLiteral::NumberInt(_)
                 | NumericLiteral::NumberFloat(_)
                 | NumericLiteral::Complex(_),
-            ) => StaticType::Number,
+            ) => StaticType::number(),
             Expression::Break => {
                 match self.loops.last_mut() {
                     Some(broken) => *broken = true,
@@ -674,7 +663,7 @@ impl Analyser {
             Expression::Logical { left, right, .. } => {
                 self.analyse_condition(left);
                 self.analyse_condition(right);
-                StaticType::Bool
+                StaticType::bool()
             }
             Expression::Grouping(expr) => self.analyse_expr(expr),
             Expression::VariableDeclaration {
@@ -820,16 +809,11 @@ impl Analyser {
                     // Reads can produce the default value, so it's one of the
                     // map's values: `%{:"none", x: x for x in xs}` holds
                     // Strings as well as what `xs` does.
-                    (StaticType::Map { key, value }, Some((default, default_span))) => {
-                        StaticType::Map {
-                            key,
-                            value: Box::new(self.join(
-                                &value,
-                                &default,
-                                [*span, default_span],
-                                *span,
-                            )),
-                        }
+                    (StaticType::Named(TypeCtor::Map, pair), Some((default, default_span))) => {
+                        let [key, value] = <[StaticType; 2]>::try_from(pair.into_vec())
+                            .expect("a map has a key and a value type");
+                        let value = self.join(&value, &default, [*span, default_span], *span);
+                        StaticType::map(key, value)
                     }
                     (typ, _) => typ,
                 }
@@ -882,7 +866,7 @@ impl Analyser {
                         .collect();
                     self.holding(values, *span)
                 };
-                StaticType::List(Box::new(element_type))
+                StaticType::list(element_type)
             }
             Expression::Map { values, default } => {
                 let mut keys = Vec::new();
@@ -925,10 +909,7 @@ impl Analyser {
                 } else {
                     StaticType::unit()
                 };
-                StaticType::Map {
-                    key: Box::new(key_type),
-                    value: Box::new(value_type),
-                }
+                StaticType::map(key_type, value_type)
             }
             Expression::Return { value } => {
                 let typ = self.analyse_expr(value);
@@ -947,13 +928,13 @@ impl Analyser {
                 // `n` is one, whatever else it's used for.
                 for bound in [start, end].into_iter().flatten() {
                     let typ = self.analyse_expr(bound);
-                    self.check_write(&StaticType::Int, &typ, bound.span);
+                    self.check_write(&StaticType::int(), &typ, bound.span);
                 }
 
                 if end.is_some() {
-                    StaticType::Range
+                    StaticType::range()
                 } else {
-                    StaticType::RangeFrom
+                    StaticType::range_from()
                 }
             }
             Expression::StructDeclaration { name, fields } => {
@@ -1003,7 +984,7 @@ impl Analyser {
                     self.analyse_expr(block);
                     StaticType::unit()
                 }
-                ForBody::List { expr } => StaticType::List(Box::new(self.analyse_expr(expr))),
+                ForBody::List { expr } => StaticType::list(self.analyse_expr(expr)),
                 ForBody::Map { key, value, .. } => {
                     let key_type = self.analyse_expr(key);
                     let value_type = if let Some(value) = value {
@@ -1012,10 +993,7 @@ impl Analyser {
                         StaticType::unit()
                     };
 
-                    StaticType::Map {
-                        key: Box::new(key_type),
-                        value: Box::new(value_type),
-                    }
+                    StaticType::map(key_type, value_type)
                 }
             }
         };

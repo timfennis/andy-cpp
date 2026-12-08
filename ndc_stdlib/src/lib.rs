@@ -87,7 +87,7 @@ pub(crate) fn built(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ndc_core::StaticType;
+    use ndc_core::{StaticType, TypeCtor};
 
     /// A call that fits two overloads in one scope must find one of them
     /// more specific, so it never has to choose between generic overloads.
@@ -106,8 +106,9 @@ mod tests {
     /// callback does. What a function returns is one kind of sequence.
     #[test]
     fn an_iterable_is_only_a_parameter() {
-        let iterable =
-            |typ: &StaticType| typ.contains(&|part| matches!(part, StaticType::Iterable(_)));
+        let iterable = |typ: &StaticType| {
+            typ.contains(&|part| matches!(part, StaticType::Named(TypeCtor::Iterable, _)))
+        };
         let registry = built(register);
         for function in registry.iter() {
             let StaticType::Function {
@@ -124,14 +125,14 @@ mod tests {
             );
             for parameter in parameters.iter().flatten() {
                 let nested = match parameter {
-                    StaticType::Iterable(element) => iterable(element),
+                    StaticType::Named(TypeCtor::Iterable, element) => iterable(&element[0]),
                     StaticType::Function {
                         parameters,
                         return_type,
                     } => {
                         parameters.iter().flatten().any(iterable)
-                            || matches!(&**return_type, StaticType::Iterable(element) if iterable(element))
-                            || (!matches!(&**return_type, StaticType::Iterable(_))
+                            || matches!(&**return_type, StaticType::Named(TypeCtor::Iterable, element) if iterable(&element[0]))
+                            || (!matches!(&**return_type, StaticType::Named(TypeCtor::Iterable, _))
                                 && iterable(return_type))
                     }
                     other => iterable(other),

@@ -181,8 +181,8 @@ fn a_function_returns_the_join_of_its_body_and_every_return() {
 #[test]
 fn annotated_identifier_augmented_assignment_rejects_widening() {
     let add = StaticType::Function {
-        parameters: Some(vec![StaticType::Int, StaticType::Float]),
-        return_type: Box::new(StaticType::Float),
+        parameters: Some(vec![StaticType::int(), StaticType::float()]),
+        return_type: Box::new(StaticType::float()),
     };
     assert_analysis_error(
         "let x: Int = 3; x += 0.5;",
@@ -203,7 +203,7 @@ fn an_in_place_operator_assignment_keeps_the_target_type() {
                 ("++".to_string(), append)
             ],
         ),
-        StaticType::List(Box::new(StaticType::Int)),
+        StaticType::list(StaticType::int()),
     );
 }
 
@@ -233,18 +233,15 @@ fn an_in_place_operator_assignment_cannot_change_the_target_type() {
 fn annotated_declaration_types_empty_container_literals() {
     assert_eq!(
         analyse_last_type("let x: %{Int: Int} = %{}; x"),
-        StaticType::Map {
-            key: Box::new(StaticType::Int),
-            value: Box::new(StaticType::Int),
-        },
+        StaticType::map(StaticType::int(), StaticType::int()),
     );
     assert_eq!(
         analyse_last_type("let x: [Int] = []; x"),
-        StaticType::List(Box::new(StaticType::Int)),
+        StaticType::list(StaticType::int()),
     );
     assert_eq!(
         analyse_last_type("let x: [[Int]] = [[]]; x"),
-        StaticType::List(Box::new(StaticType::List(Box::new(StaticType::Int)))),
+        StaticType::list(StaticType::list(StaticType::int())),
     );
 }
 
@@ -266,7 +263,7 @@ fn calling_an_any_takes_a_cast() {
     );
     assert_eq!(
         analyse_last_type("fn call(f: Any) { cast::<fn(String) -> Int>(f)(\"x\") } call"),
-        function(vec![StaticType::Any], StaticType::Int)
+        function(vec![StaticType::Any], StaticType::int())
     );
 }
 
@@ -274,10 +271,7 @@ fn calling_an_any_takes_a_cast() {
 fn map_default_value_contributes_to_value_type() {
     assert_eq!(
         analyse_last_type("let m = %{:0}; m"),
-        StaticType::Map {
-            key: Box::new(StaticType::Unknown),
-            value: Box::new(StaticType::Int),
-        },
+        StaticType::map(StaticType::Unknown, StaticType::int()),
     );
 }
 
@@ -324,7 +318,7 @@ fn an_annotated_name_the_value_has_no_part_for_keeps_its_annotation() {
     let (last_type, result) =
         analyse_with_globals("let (a, b, c): (Int, Int, Int) = (1, 2); c", vec![]);
     assert_eq!(result.errors.len(), 1, "errors: {:?}", result.errors);
-    assert_eq!(last_type, StaticType::Int);
+    assert_eq!(last_type, StaticType::int());
 }
 
 #[test]
@@ -414,7 +408,7 @@ fn annotations_name_the_struct_in_scope() {
              u.a;
              inner()"
         ),
-        StaticType::String,
+        StaticType::string(),
     );
 }
 
@@ -435,11 +429,11 @@ fn natives_are_typed_by_their_registry_entry() {
         analyse_last_type_with_globals(
             "second()",
             vec![
-                native("first", StaticType::Int),
-                native("second", StaticType::String)
+                native("first", StaticType::int()),
+                native("second", StaticType::string())
             ],
         ),
-        StaticType::String,
+        StaticType::string(),
     );
 }
 
@@ -449,15 +443,15 @@ fn same_arity_overloads_with_different_parameter_types_are_allowed() {
         analyse_last_type(
             "fn f(x: Int) { 1 } fn f(x: String) { \"one\" } fn f(x: [Int]) { [1] } f(\"a\")"
         ),
-        StaticType::String,
+        StaticType::string(),
     );
 }
 
 #[test]
 fn a_variable_keeps_its_inferred_type() {
     let add = StaticType::Function {
-        parameters: Some(vec![StaticType::Int, StaticType::Float]),
-        return_type: Box::new(StaticType::Float),
+        parameters: Some(vec![StaticType::int(), StaticType::float()]),
+        return_type: Box::new(StaticType::float()),
     };
     // `one()` is an Int that isn't a literal, which would take the type
     // its uses need.
@@ -508,7 +502,7 @@ fn an_any_value_takes_a_cast_to_be_stored_in_a_typed_variable() {
             "let x = 3; x = cast::<Int>(anything()); x",
             any_value.clone()
         ),
-        StaticType::Int
+        StaticType::int()
     );
     // Anything goes into an `Any` without one.
     assert_eq!(
@@ -519,39 +513,36 @@ fn an_any_value_takes_a_cast_to_be_stored_in_a_typed_variable() {
 
 #[test]
 fn the_first_write_settles_what_an_empty_literal_holds() {
-    let list_of = |element| StaticType::List(Box::new(element));
+    let list_of = |element| StaticType::list(element);
     assert_eq!(
         analyse_last_type_with_globals("let xs = []; xs[0] = 1; xs", index_natives()),
-        list_of(StaticType::Int)
+        list_of(StaticType::int())
     );
     assert_eq!(
         analyse_last_type_with_globals("let xs = []; xs[0] = [1.5]; xs", index_natives()),
-        list_of(list_of(StaticType::Float))
+        list_of(list_of(StaticType::float()))
     );
     assert_eq!(
         analyse_last_type_with_globals("let m = %{}; m[\"a\"] = 1; m", index_natives()),
-        StaticType::Map {
-            key: Box::new(StaticType::String),
-            value: Box::new(StaticType::Int),
-        }
+        StaticType::map(StaticType::string(), StaticType::int())
     );
     // Reads before the write see the settled type too, once the batch ends.
     assert_eq!(
         analyse_last_type_with_globals("let xs = []; let ys = xs; xs[0] = 1; ys", index_natives()),
-        list_of(StaticType::Int)
+        list_of(StaticType::int())
     );
 }
 
 #[test]
 fn an_annotation_settles_what_its_value_holds() {
-    let option_of = |inner| StaticType::Option(Box::new(inner));
+    let option_of = |inner| StaticType::option(inner);
     assert_eq!(
         analyse_last_type("let o: Option<Int> = None; o"),
-        option_of(StaticType::Int)
+        option_of(StaticType::int())
     );
     assert_eq!(
         analyse_last_type("let p: (Int, Option<Int>) = (1, None); p"),
-        StaticType::Tuple(vec![StaticType::Int, option_of(StaticType::Int)])
+        StaticType::Tuple(vec![StaticType::int(), option_of(StaticType::int())])
     );
 }
 
@@ -571,7 +562,7 @@ fn a_call_settles_its_arguments_through_the_picked_signature() {
     let globals = natives(&[("push", "<T>([T], T)")]);
     assert_eq!(
         analyse_last_type_with_globals("let xs = []; push(xs, 1); xs", globals.clone()),
-        StaticType::List(Box::new(StaticType::Int))
+        StaticType::list(StaticType::int())
     );
     assert_eq!(
         errors("let xs = [1]; push(xs, \"a\");", globals),
@@ -584,11 +575,11 @@ fn each_call_instantiates_the_signature_afresh() {
     let globals = natives(&[("first", "<T>([T]) -> T")]);
     assert_eq!(
         analyse_last_type_with_globals("first([1.5])", globals.clone()),
-        StaticType::Float
+        StaticType::float()
     );
     assert_eq!(
         analyse_last_type_with_globals("first([1]); first([\"a\"])", globals),
-        StaticType::String
+        StaticType::string()
     );
 }
 
@@ -603,10 +594,7 @@ fn an_any_passed_for_a_list_takes_a_cast_that_says_its_elements() {
     );
     assert_eq!(
         analyse_last_type_with_globals("fn f(xs: Any) { reversed(cast::<[Int]>(xs)) } f", globals),
-        function(
-            vec![StaticType::Any],
-            StaticType::List(Box::new(StaticType::Int))
-        )
+        function(vec![StaticType::Any], StaticType::list(StaticType::int()))
     );
 }
 
@@ -616,10 +604,7 @@ fn a_generic_built_in_used_as_a_value_has_one_type() {
     assert_eq!(
         analyse_last_type_with_globals("let p = push; let xs = [1]; p(xs, 2); p", globals),
         StaticType::Function {
-            parameters: Some(vec![
-                StaticType::List(Box::new(StaticType::Int)),
-                StaticType::Int
-            ]),
+            parameters: Some(vec![StaticType::list(StaticType::int()), StaticType::int()]),
             return_type: Box::new(StaticType::unit()),
         }
     );
@@ -659,8 +644,8 @@ fn an_index_write_checks_the_index_against_the_container() {
 #[test]
 fn a_function_annotation_types_a_variable() {
     let int_to_int = StaticType::Function {
-        parameters: Some(vec![StaticType::Int]),
-        return_type: Box::new(StaticType::Int),
+        parameters: Some(vec![StaticType::int()]),
+        return_type: Box::new(StaticType::int()),
     };
     assert_eq!(
         analyse_last_type("let f: fn(Int) -> Int = fn(x: Int) => x; f"),
@@ -681,11 +666,11 @@ fn a_function_argument_gets_what_the_function_parameter_passes() {
             "let xs = []; map(xs, fn(x: Int) => x); xs",
             globals.clone()
         ),
-        StaticType::List(Box::new(StaticType::Int))
+        StaticType::list(StaticType::int())
     );
     assert_eq!(
         analyse_last_type_with_globals("map([1], fn(x: Int) => \"a\")", globals.clone()),
-        StaticType::List(Box::new(StaticType::String))
+        StaticType::list(StaticType::string())
     );
     // It has to take what the list holds.
     assert_eq!(
@@ -738,19 +723,19 @@ fn a_lambdas_type_picks_between_overloads_taking_functions() {
     let choose = "fn choose(f: fn() -> Int) { 1 } fn choose(f: fn() -> String) { \"s\" } ";
     assert_eq!(
         analyse_last_type(&format!("{choose}choose(fn() => 1)")),
-        StaticType::Int
+        StaticType::int()
     );
     assert_eq!(
         analyse_last_type(&format!("{choose}choose(fn() => \"a\")")),
-        StaticType::String
+        StaticType::string()
     );
 }
 
 #[test]
 fn a_lambda_takes_the_function_type_expected_where_it_is_written() {
     let int_to_int = StaticType::Function {
-        parameters: Some(vec![StaticType::Int]),
-        return_type: Box::new(StaticType::Int),
+        parameters: Some(vec![StaticType::int()]),
+        return_type: Box::new(StaticType::int()),
     };
     // An annotated variable.
     assert_eq!(
@@ -770,10 +755,7 @@ fn a_lambda_takes_the_function_type_expected_where_it_is_written() {
     // A map's default function returns the map's values.
     assert_eq!(
         analyse_last_type("let m: %{String: [Int]} = %{:fn() => []}; m"),
-        StaticType::Map {
-            key: Box::new(StaticType::String),
-            value: Box::new(StaticType::List(Box::new(StaticType::Int))),
-        }
+        StaticType::map(StaticType::string(), StaticType::list(StaticType::int()))
     );
 }
 
@@ -783,7 +765,7 @@ fn an_any_parameter_settles_what_its_argument_leaves_unknown_as_any() {
     let globals = [natives(&[("keep", "([Any])")]), index_natives()].concat();
     assert_eq!(
         analyse_last_type_with_globals("let xs = []; keep(xs); xs[0] = 1; xs", globals),
-        StaticType::List(Box::new(StaticType::Any))
+        StaticType::list(StaticType::Any)
     );
 }
 
@@ -791,10 +773,7 @@ fn an_any_parameter_settles_what_its_argument_leaves_unknown_as_any() {
 fn a_default_function_gives_a_map_the_values_it_returns() {
     assert_eq!(
         analyse_last_type("%{:fn() => 1}"),
-        StaticType::Map {
-            key: Box::new(StaticType::Unknown),
-            value: Box::new(StaticType::Int),
-        }
+        StaticType::map(StaticType::Unknown, StaticType::int())
     );
 }
 
@@ -802,18 +781,15 @@ fn a_default_function_gives_a_map_the_values_it_returns() {
 fn what_an_empty_literal_holds_is_unknown_when_nothing_says() {
     assert_eq!(
         analyse_last_type("let xs = []; xs"),
-        StaticType::List(Box::new(StaticType::Unknown))
+        StaticType::list(StaticType::Unknown)
     );
     assert_eq!(
         analyse_last_type("None"),
-        StaticType::Option(Box::new(StaticType::Unknown))
+        StaticType::option(StaticType::Unknown)
     );
     assert_eq!(
         analyse_last_type("%{}"),
-        StaticType::Map {
-            key: Box::new(StaticType::Unknown),
-            value: Box::new(StaticType::Unknown),
-        }
+        StaticType::map(StaticType::Unknown, StaticType::Unknown)
     );
 }
 
@@ -827,7 +803,7 @@ fn a_function_settles_its_own_type_variables_when_its_body_ends() {
             "fn f() { [] } let xs = f(); xs[0] = \"a\"; f()",
             index_natives()
         ),
-        StaticType::List(Box::new(StaticType::Unknown))
+        StaticType::list(StaticType::Unknown)
     );
 }
 
@@ -849,7 +825,7 @@ fn a_call_waits_until_its_arguments_pick_an_overload() {
     // Either `+` could take `x` until `f` is called with a Float.
     assert_eq!(
         analyse_last_type_with_globals("let f = fn(x) => x + 1; f(2.5); f", ambiguous_plus()),
-        function(vec![StaticType::Float], StaticType::Float)
+        function(vec![StaticType::float()], StaticType::float())
     );
 }
 
@@ -861,7 +837,7 @@ fn a_call_commits_to_the_only_overload_that_can_take_its_arguments() {
     ]);
     assert_eq!(
         analyse_last_type_with_globals("let f = fn(x) => plus(x, 1); f", globals),
-        function(vec![StaticType::Int], StaticType::Int)
+        function(vec![StaticType::int()], StaticType::int())
     );
 }
 
@@ -874,7 +850,7 @@ fn a_lambda_passed_to_a_function_takes_its_parameter_types_from_the_call() {
     .concat();
     assert_eq!(
         analyse_last_type_with_globals("[2.5].map(fn(x) => x + 1)", globals),
-        StaticType::List(Box::new(StaticType::Float))
+        StaticType::list(StaticType::float())
     );
 }
 
@@ -896,7 +872,7 @@ fn a_variable_holding_an_unknown_function_takes_what_it_is_called_with() {
             "let apply = fn(g, v) => g(v); apply(fn(z) => z + 1, 2.5)",
             ambiguous_plus()
         ),
-        StaticType::Float
+        StaticType::float()
     );
     // Each later call goes through the type the first one settled.
     assert_eq!(
@@ -904,7 +880,7 @@ fn a_variable_holding_an_unknown_function_takes_what_it_is_called_with() {
             "let apply = fn(g, v) { g(v); g(v) }; apply(fn(z) => z + 1, 2.5)",
             ambiguous_plus()
         ),
-        StaticType::Float
+        StaticType::float()
     );
     assert_eq!(
         errors("let apply = fn(g) { g(1); g(\"s\") };", ambiguous_plus()),
@@ -926,7 +902,7 @@ fn iterating_waits_until_the_kind_of_sequence_is_known() {
             "let g = fn(rows) { let out = []; for r in rows { out.push(r + 1) }; out }; g([2.5])",
             globals
         ),
-        StaticType::List(Box::new(StaticType::Float))
+        StaticType::list(StaticType::float())
     );
 }
 
@@ -934,7 +910,7 @@ fn iterating_waits_until_the_kind_of_sequence_is_known() {
 fn unpacking_waits_until_the_kind_of_value_is_known() {
     assert_eq!(
         analyse_last_type("let swap = fn(p) { let (a, b) = p; (b, a) }; swap((1, \"s\"))"),
-        StaticType::Tuple(vec![StaticType::String, StaticType::Int])
+        StaticType::Tuple(vec![StaticType::string(), StaticType::int()])
     );
     assert_eq!(
         errors("let f = fn(p) { let (a, b) = p; a }; f((1, 2, 3));", vec![]),
@@ -974,7 +950,7 @@ fn an_op_assignment_waits_for_its_operands_like_any_call() {
             "let f = fn(x) { let t = x; t += 1; t }; f(2.5)",
             ambiguous_plus()
         ),
-        StaticType::Float
+        StaticType::float()
     );
     // The in-place overload is picked along with the operator once they're
     // known, as `++=` is here: the natives' global slots are in this order.
@@ -1003,10 +979,7 @@ fn a_call_only_one_overload_could_take_commits_to_it() {
     // keys Strings, though nothing is known about them before.
     assert_eq!(
         analyse_last_type_with_globals("let m = %{}; m[\"k\"]; m", index_natives()),
-        StaticType::Map {
-            key: Box::new(StaticType::String),
-            value: Box::new(StaticType::Unknown),
-        }
+        StaticType::map(StaticType::string(), StaticType::Unknown)
     );
 }
 
@@ -1022,7 +995,7 @@ fn a_call_nothing_else_settles_takes_no_narrowest_overload_when_unsure() {
         analyse_last_type(
             "fn pick(x: Int) => 1; fn pick(x: Any) => \"any\"; let f = fn(x) => pick(x); f"
         ),
-        function(StaticType::Unknown, StaticType::String)
+        function(StaticType::Unknown, StaticType::string())
     );
     // Overloads in two scopes fit, so none settles `x`: it's `Unknown`, and
     // `[x]` is a `[Unknown]`, which neither takes.
@@ -1042,14 +1015,14 @@ fn a_waiting_call_does_not_commit_to_a_narrower_overload_too_early() {
         analyse_last_type(
             "fn pick(x: Int) => 1; fn pick(x: Any) => \"any\"; let f = fn(x) => pick(x); f(\"s\")"
         ),
-        StaticType::String
+        StaticType::string()
     );
     // The nearest scope's `pick` takes the call, however narrow the outer one is.
     assert_eq!(
         analyse_last_type(
             "fn pick(x: Int) => 1; { fn pick(x: Any) => \"inner\"; let f = fn(x) => pick(x); f(1) }"
         ),
-        StaticType::String
+        StaticType::string()
     );
 }
 
@@ -1130,15 +1103,15 @@ fn a_tuple_at_an_index_not_written_in_the_code_is_the_type_its_elements_share() 
         (ndc_core::ANY_INDEX, "(Any, Any) -> Any"),
     ]);
     let last = |source: &str| analyse_last_type_with_globals(source, globals.clone());
-    assert_eq!(last("let t = (1, 2); let i = 1; t[i]"), StaticType::Int);
-    assert_eq!(last("let i = 1; (1, 2)[i]"), StaticType::Int);
+    assert_eq!(last("let t = (1, 2); let i = 1; t[i]"), StaticType::int());
+    assert_eq!(last("let i = 1; (1, 2)[i]"), StaticType::int());
     // An Int and a Float, once the literals are settled, share no type.
     assert_eq!(last("let i = 1; (1, 2.5)[i]"), StaticType::Any);
     assert_eq!(last("let t = (1, \"a\"); let i = 1; t[i]"), StaticType::Any);
     // `(x, y)` waits for each call to say what `x` and `y` are.
     assert_eq!(
         last("fn pick(x, y, i) => (x, y)[i]; pick(\"a\", \"b\", 0)"),
-        StaticType::String
+        StaticType::string()
     );
     // An index that could be a range could give a part of the tuple.
     assert_eq!(
@@ -1156,7 +1129,7 @@ fn an_operator_waits_while_an_operand_could_still_be_a_tuple() {
             "let suffix = fn(x) => x + \"!\"; suffix((\"a\", \"b\"))",
             globals
         ),
-        StaticType::Tuple(vec![StaticType::String, StaticType::String])
+        StaticType::Tuple(vec![StaticType::string(), StaticType::string()])
     );
 }
 
@@ -1175,7 +1148,7 @@ fn an_operator_whose_overload_takes_tuples_whole_does_not_wait() {
     assert_eq!(returns, ["Bool"]);
     assert_eq!(
         analyse_last_type_with_globals("let one = fn(x) => x == 1; one((1, 2))", globals),
-        StaticType::Bool
+        StaticType::bool()
     );
 }
 
@@ -1198,7 +1171,7 @@ fn a_call_whose_overloads_all_return_one_type_returns_it_before_the_pick() {
     assert_ne!(returns("fn f(x) { let s = echo(x); s }"), ["Float"]);
     assert_eq!(
         analyse_last_type_with_globals("fn f(x) => to_int(x); f(\"1\")", globals.clone()),
-        StaticType::Int
+        StaticType::int()
     );
 }
 
@@ -1212,7 +1185,7 @@ fn an_operator_waits_while_a_tuple_operand_would_not_fit_its_overload() {
             "let vowel = fn(x) => x in \"aeiou\"; vowel((\"a\", \"z\"))",
             globals
         ),
-        StaticType::Tuple(vec![StaticType::Bool, StaticType::Bool])
+        StaticType::Tuple(vec![StaticType::bool(), StaticType::bool()])
     );
 }
 
@@ -1239,7 +1212,7 @@ fn a_write_passes_its_value_like_an_argument() {
             "let ys = []; total(ys); ys",
             natives(&[("total", "(Iterable<Int>) -> Int")])
         ),
-        StaticType::List(Box::new(StaticType::Int))
+        StaticType::list(StaticType::int())
     );
 }
 
@@ -1251,7 +1224,7 @@ fn a_map_default_waits_until_it_is_known_whether_it_makes_the_values() {
             "let make = fn(factory) => %{:factory}; let m = make(fn() => 1); m[\"x\"] + 1",
             globals
         ),
-        StaticType::Int
+        StaticType::int()
     );
 }
 
@@ -1270,10 +1243,7 @@ fn a_number_default_is_settled_where_the_map_is_stored() {
     // error rather than what makes the `0` a Float.
     assert_eq!(
         analyse_last_type_with_globals("let m = %{:0}; m[\"a\"] = 1; m", index_natives()),
-        StaticType::Map {
-            key: Box::new(StaticType::String),
-            value: Box::new(StaticType::Int),
-        },
+        StaticType::map(StaticType::string(), StaticType::int()),
     );
 }
 
@@ -1289,7 +1259,7 @@ fn split_natives() -> Vec<(String, StaticType)> {
 
 #[test]
 fn an_overloaded_function_value_is_the_overload_its_use_expects() {
-    let list_of_lists = StaticType::List(Box::new(StaticType::List(Box::new(StaticType::String))));
+    let list_of_lists = StaticType::list(StaticType::list(StaticType::string()));
     assert_eq!(
         analyse_last_type_with_globals("[\"a b\"].map(split)", split_natives()),
         list_of_lists
@@ -1298,8 +1268,8 @@ fn an_overloaded_function_value_is_the_overload_its_use_expects() {
     assert_eq!(
         analyse_last_type_with_globals("let f = split; f(\"a b\"); f", split_natives()),
         StaticType::Function {
-            parameters: Some(vec![StaticType::String]),
-            return_type: Box::new(StaticType::List(Box::new(StaticType::String))),
+            parameters: Some(vec![StaticType::string()]),
+            return_type: Box::new(StaticType::list(StaticType::string())),
         }
     );
 }
@@ -1398,7 +1368,7 @@ fn an_overloaded_function_value_uses_the_nearest_scope_with_an_overload_that_fit
         analyse_last_type(
             "fn pick(x: Int) => 1; { fn pick(x: String) => \"s\"; let f: fn(Int) -> Int = pick; f(1) }"
         ),
-        StaticType::Int
+        StaticType::int()
     );
     // When both fit, the nearer one is meant, which
     // 005_functions/067 shows by what the program prints.
@@ -1410,13 +1380,13 @@ fn a_join_waits_until_both_branches_are_known() {
     // once the call says what `x` is.
     assert_eq!(
         analyse_last_type("let f = fn(x) => if true { x } else { 1 }; f(2)"),
-        StaticType::Int
+        StaticType::int()
     );
     // The literal `1` becomes a Float like `x`, but a String and an Int
     // share no type.
     assert_eq!(
         analyse_last_type("let f = fn(x) => if true { x } else { 1 }; f(2.5)"),
-        StaticType::Float
+        StaticType::float()
     );
     let (_, result) = analyse_with_globals(
         "let f = fn(x) => if true { x } else { 1 }; f(\"a\")",
@@ -1434,7 +1404,7 @@ fn a_join_waits_until_both_branches_are_known() {
             "let xs = if true { [] } else { [] }; xs.push(1); xs",
             natives(&[("push", "<T>([T], T)"), ("push", "<T>(MinHeap<T>, T)")])
         ),
-        StaticType::List(Box::new(StaticType::Int))
+        StaticType::list(StaticType::int())
     );
 }
 
@@ -1452,8 +1422,8 @@ fn len_native() -> Vec<(String, StaticType)> {
     vec![(
         "len".to_string(),
         StaticType::Function {
-            parameters: Some(vec![StaticType::String]),
-            return_type: Box::new(StaticType::Int),
+            parameters: Some(vec![StaticType::string()]),
+            return_type: Box::new(StaticType::int()),
         },
     )]
 }
@@ -1483,8 +1453,8 @@ fn plus_native() -> Vec<(String, StaticType)> {
     vec![(
         "+".to_string(),
         StaticType::Function {
-            parameters: Some(vec![StaticType::Int, StaticType::Int]),
-            return_type: Box::new(StaticType::Int),
+            parameters: Some(vec![StaticType::int(), StaticType::int()]),
+            return_type: Box::new(StaticType::int()),
         },
     )]
 }
@@ -1513,7 +1483,10 @@ fn plain_assignment_to_a_field_is_not_ambiguous_with_a_value_named_like_the_fiel
 
 #[test]
 fn a_generic_function_has_the_type_its_body_makes_of_each_call() {
-    for (call, typ) in [("inc(1)", StaticType::Int), ("inc(2.5)", StaticType::Float)] {
+    for (call, typ) in [
+        ("inc(1)", StaticType::int()),
+        ("inc(2.5)", StaticType::float()),
+    ] {
         assert_eq!(
             analyse_last_type_with_globals(
                 &format!("fn inc(x) => x + 1; inc(1); inc(2.5); {call}"),
@@ -1549,7 +1522,7 @@ fn a_generic_function_calling_one_has_its_constraints_too() {
             "fn inc(x) => x + 1; fn twice(x) => inc(inc(x)); twice(2.5)",
             ambiguous_plus()
         ),
-        StaticType::Float
+        StaticType::float()
     );
 }
 
@@ -1692,7 +1665,7 @@ fn a_generic_function_keeps_one_copy_of_each_call_it_copies() {
                 ("+", "(Float, Float) -> Float"),
             ])
         ),
-        StaticType::Float
+        StaticType::float()
     );
 }
 
@@ -1705,7 +1678,7 @@ fn a_variable_from_outside_has_one_type_in_a_generic_function() {
             "let xs = []; fn f(n) { xs.push(n) } f(1); xs",
             globals.clone()
         ),
-        StaticType::List(Box::new(StaticType::Int))
+        StaticType::list(StaticType::int())
     );
     assert_eq!(
         errors(
@@ -1727,10 +1700,7 @@ fn what_no_call_can_decide_is_decided_in_the_body() {
             "fn count() { let m = %{}; m[\"k\"] = 1; m } count()",
             globals
         ),
-        StaticType::Map {
-            key: Box::new(StaticType::String),
-            value: Box::new(StaticType::Int),
-        }
+        StaticType::map(StaticType::string(), StaticType::int())
     );
 }
 
@@ -1744,7 +1714,7 @@ fn a_recursive_generic_function_returns_what_its_branches_join_to() {
         ("+", "(Int, Int) -> Int"),
         ("+", "(Float, Float) -> Float"),
     ]);
-    for (argument, typ) in [("10", StaticType::Int), ("10.0", StaticType::Float)] {
+    for (argument, typ) in [("10", StaticType::int()), ("10.0", StaticType::float())] {
         assert_eq!(
             analyse_last_type_with_globals(
                 &format!(
@@ -1798,7 +1768,7 @@ fn a_lambda_a_generic_function_passes_on_takes_what_each_call_gives_it() {
             "fn incs(xs) => xs.map(fn(x) => x + 1); incs([1]); incs([2.5])",
             globals
         ),
-        StaticType::List(Box::new(StaticType::Float))
+        StaticType::list(StaticType::float())
     );
 }
 
@@ -1809,11 +1779,11 @@ fn an_overloaded_function_value_in_a_generic_function_is_picked_for_each_call() 
     let source = "fn f(x) { let g = abs; g(x) }";
     assert_eq!(
         analyse_last_type_with_globals(&format!("{source} f(1)"), globals.clone()),
-        StaticType::Int
+        StaticType::int()
     );
     assert_eq!(
         analyse_last_type_with_globals(&format!("{source} f(2.5)"), globals.clone()),
-        StaticType::Float
+        StaticType::float()
     );
     assert_eq!(
         errors(
@@ -1828,7 +1798,7 @@ fn an_overloaded_function_value_in_a_generic_function_is_picked_for_each_call() 
 fn a_generic_function_stored_in_a_variable_keeps_its_constraints() {
     assert_eq!(
         analyse_last_type_with_globals("fn inc(x) => x + 1; let h = inc; h(2.5)", ambiguous_plus()),
-        StaticType::Float
+        StaticType::float()
     );
     assert_eq!(
         errors(
@@ -2299,9 +2269,9 @@ fn a_signature_with_a_spread_takes_a_tuple_of_any_length() {
     assert_eq!(
         analyse_last_type_with_globals("(1, \"a\") ++ (2.5, ())", spread_natives()),
         tuple(vec![
-            StaticType::Int,
-            StaticType::String,
-            StaticType::Float,
+            StaticType::int(),
+            StaticType::string(),
+            StaticType::float(),
             StaticType::unit()
         ])
     );
@@ -2314,7 +2284,7 @@ fn a_signature_with_a_spread_takes_a_tuple_of_any_length() {
             "let t = (1, \"a\", 2.5, true); (first(t), last(t))",
             spread_natives()
         ),
-        tuple(vec![StaticType::Int, StaticType::Bool])
+        tuple(vec![StaticType::int(), StaticType::bool()])
     );
     // `first` takes no empty tuple, and `last` no list.
     assert_analysis_error("first(())", spread_natives(), "first");
@@ -2326,7 +2296,7 @@ fn a_type_argument_for_a_spread_is_a_tuple_type() {
     let globals = || natives(&[("len", "<..A>((..A)) -> Int")]);
     assert_eq!(
         analyse_last_type_with_globals("len::<(Int, String)>((1, \"a\"))", globals()),
-        StaticType::Int
+        StaticType::int()
     );
     assert_analysis_error("len::<(Int, String)>((1, 2))", globals(), "len");
     assert_analysis_error("len::<Int>((1,))", globals(), "len");
@@ -2342,7 +2312,7 @@ fn a_call_with_a_spread_waits_for_its_argument_to_be_a_tuple() {
             "let xs = []; let t = xs[0] ++ (1,); xs.push((\"a\",)); t",
             spread_natives()
         ),
-        StaticType::Tuple(vec![StaticType::String, StaticType::Int])
+        StaticType::Tuple(vec![StaticType::string(), StaticType::int()])
     );
     // A function's parameter gets its tuple at each call.
     assert_eq!(
@@ -2351,8 +2321,8 @@ fn a_call_with_a_spread_waits_for_its_argument_to_be_a_tuple() {
             spread_natives()
         ),
         StaticType::Tuple(vec![
-            StaticType::Tuple(vec![StaticType::Int, StaticType::String]),
-            StaticType::Tuple(vec![StaticType::Bool, StaticType::Bool]),
+            StaticType::Tuple(vec![StaticType::int(), StaticType::string()]),
+            StaticType::Tuple(vec![StaticType::bool(), StaticType::bool()]),
         ])
     );
 }

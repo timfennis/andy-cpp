@@ -225,7 +225,7 @@ fn register_readers(env: &mut FunctionRegistry<NativeSpec>) {
                 name,
                 "Makes every element of the lazy sequence and gives their sum (`sum`) or product (`product`).",
                 move || StaticType::Function {
-                    parameters: Some(vec![StaticType::Lazy(Box::new(mode.static_type()))]),
+                    parameters: Some(vec![StaticType::lazy(mode.static_type())]),
                     return_type: Box::new(mode.static_type()),
                 },
                 move || {

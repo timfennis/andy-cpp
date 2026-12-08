@@ -91,6 +91,9 @@ pub struct NameResolver {
     /// Each native's position in the function registry, which is also its
     /// global slot in the VM. With `new(["len", "+"])`, `len` is 0 and `+` is 1.
     native_slots: HashMap<SymbolId, usize>,
+    /// The symbols of the built-in types, in the order their names were
+    /// given: with `new([], ["Int", "Option"])`, `Int`'s and then `Option`'s.
+    builtin_types: Vec<SymbolId>,
     /// The natives the compiler writes as bytecode where they're used, as
     /// `cast`. Each still has its registry position in [`Self::native_slots`].
     intrinsics: HashMap<SymbolId, Intrinsic>,
@@ -500,9 +503,9 @@ impl NameResolver {
     /// `let len = 99` shadows the native instead of sharing its scope, so a later `len`
     /// resolves to `[[let len], [native len]]`, and `x: Int` names the built-in type.
     /// A builtin given an [`Intrinsic`] is one the compiler writes as bytecode.
-    pub fn new<'a>(
+    pub fn new<'a, 'b>(
         builtins: impl IntoIterator<Item = (&'a str, Option<Intrinsic>)>,
-        builtin_types: impl IntoIterator<Item = &'a str>,
+        builtin_types: impl IntoIterator<Item = &'b str>,
     ) -> Self {
         let mut scopes = ScopeTree::new();
         let mut symbols = SymbolTable::default();
@@ -517,10 +520,14 @@ impl NameResolver {
                 intrinsics.insert(symbol, intrinsic);
             }
         }
-        for name in builtin_types {
-            let symbol = symbols.declare(name.to_string(), BindingKind::Type);
-            scopes.bind_type(symbol);
-        }
+        let builtin_types = builtin_types
+            .into_iter()
+            .map(|name| {
+                let symbol = symbols.declare(name.to_string(), BindingKind::Type);
+                scopes.bind_type(symbol);
+                symbol
+            })
+            .collect();
 
         scopes.enter_scope(ScopeKind::Program);
         Self {
@@ -540,6 +547,7 @@ impl NameResolver {
             structs: Default::default(),
             type_parameters: Default::default(),
             native_slots,
+            builtin_types,
             intrinsics,
             errors: Default::default(),
             failed_statements: 0,
@@ -599,6 +607,12 @@ impl NameResolver {
         let mut natives = self.native_slots.iter().collect::<Vec<_>>();
         natives.sort_by_key(|&(_, &slot)| slot);
         natives.into_iter().map(|(&symbol, _)| symbol).collect()
+    }
+
+    /// The symbols of the built-in types, in the order their names were
+    /// given.
+    pub fn builtin_type_symbols(&self) -> &[SymbolId] {
+        &self.builtin_types
     }
 
     /// Declares a top-level value named `name` that no code refers to by

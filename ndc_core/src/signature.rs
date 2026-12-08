@@ -1,7 +1,7 @@
 //! Built-in function signatures written in the language's own type syntax,
 //! such as `<T>([T], T) -> Option<T>`.
 
-use crate::StaticType;
+use crate::{NamedType, StaticType, StaticTypeConstructionError};
 
 impl StaticType {
     /// The function type a built-in's signature describes:
@@ -260,7 +260,7 @@ impl<'a> SignatureParser<'a> {
             "[" => {
                 let element = self.typ()?;
                 self.expect("]")?;
-                Ok(StaticType::List(Box::new(element)))
+                Ok(StaticType::list(element))
             }
             "%{" => {
                 let key = self.typ()?;
@@ -270,10 +270,7 @@ impl<'a> SignatureParser<'a> {
                     StaticType::unit()
                 };
                 self.expect("}")?;
-                Ok(StaticType::Map {
-                    key: Box::new(key),
-                    value: Box::new(value),
-                })
+                Ok(StaticType::map(key, value))
             }
             "fn" => self.function(),
             name if self.spreads.contains(&name) => Err(format!(
@@ -286,7 +283,10 @@ impl<'a> SignatureParser<'a> {
                 } else {
                     Vec::new()
                 };
-                StaticType::from_name_and_args(name, arguments).map_err(|error| error.to_string())
+                NamedType::builtin(name)
+                    .ok_or_else(|| StaticTypeConstructionError::unknown(name))
+                    .and_then(|named| named.apply(name, arguments))
+                    .map_err(|error| error.to_string())
             }
         }
     }
@@ -312,15 +312,15 @@ mod tests {
         assert_eq!(
             StaticType::signature("<T>([T], T) -> Option<T>"),
             Ok(function(
-                Some(vec![StaticType::List(Box::new(generic("T"))), generic("T")]),
-                StaticType::Option(Box::new(generic("T"))),
+                Some(vec![StaticType::list(generic("T")), generic("T")]),
+                StaticType::option(generic("T")),
             ))
         );
         assert_eq!(
             StaticType::signature("(String, Int) -> Bool"),
             Ok(function(
-                Some(vec![StaticType::String, StaticType::Int]),
-                StaticType::Bool
+                Some(vec![StaticType::string(), StaticType::int()]),
+                StaticType::bool()
             ))
         );
     }
@@ -338,24 +338,18 @@ mod tests {
         assert_eq!(
             StaticType::signature("<K, V>(%{K: V}) -> [(K, V)]"),
             Ok(function(
-                Some(vec![StaticType::Map {
-                    key: Box::new(generic("K")),
-                    value: Box::new(generic("V")),
-                }]),
-                StaticType::List(Box::new(StaticType::Tuple(vec![
-                    generic("K"),
-                    generic("V")
-                ]))),
+                Some(vec![StaticType::map(generic("K"), generic("V"))]),
+                StaticType::list(StaticType::Tuple(vec![generic("K"), generic("V")])),
             ))
         );
         assert_eq!(
             StaticType::signature("<T, U>([T], fn(T) -> U) -> [U]"),
             Ok(function(
                 Some(vec![
-                    StaticType::List(Box::new(generic("T"))),
+                    StaticType::list(generic("T")),
                     function(Some(vec![generic("T")]), generic("U")),
                 ]),
-                StaticType::List(Box::new(generic("U"))),
+                StaticType::list(generic("U")),
             ))
         );
         assert_eq!(
@@ -366,8 +360,8 @@ mod tests {
             StaticType::signature("((Int,), (Int))"),
             Ok(function(
                 Some(vec![
-                    StaticType::Tuple(vec![StaticType::Int]),
-                    StaticType::Int
+                    StaticType::Tuple(vec![StaticType::int()]),
+                    StaticType::int()
                 ]),
                 StaticType::unit()
             ))

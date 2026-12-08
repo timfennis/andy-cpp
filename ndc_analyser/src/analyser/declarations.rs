@@ -5,7 +5,7 @@ use super::{Analyser, Returns};
 use crate::error::AnalysisError;
 use itertools::izip;
 use ndc_core::r#struct::{StructId, StructInfo};
-use ndc_core::{NodeId, StaticType};
+use ndc_core::{NamedType, NodeId, StaticType, TypeCtor};
 use ndc_lexer::Span;
 use ndc_parser::{
     BindingPattern, BindingPatternLocation, ExpressionLocation, FunctionParameter, StructField,
@@ -93,7 +93,7 @@ impl Analyser {
                 } else {
                     StaticType::Error
                 };
-                self.type_parameter_vars.insert(symbol, var.clone());
+                self.type_names.insert(symbol, NamedType::Type(var.clone()));
                 var
             })
             .collect::<Vec<_>>();
@@ -472,8 +472,12 @@ impl Analyser {
         let info = Rc::clone(&self.struct_registry[struct_id]);
 
         let symbols = self.resolver.struct_symbols(id).clone();
-        self.struct_types
-            .insert(symbols.type_symbol, Rc::clone(&info));
+        let ctor = TypeCtor::Struct {
+            id: struct_id,
+            name: info.name.clone(),
+        };
+        self.type_names
+            .insert(symbols.type_symbol, NamedType::Constructor(ctor));
         self.types
             .declare(symbols.constructor, info.constructor_type());
         self.picks.variables.insert(id, symbols.constructor);
@@ -560,13 +564,11 @@ impl Analyser {
         typ.contains(&|part| match part {
             StaticType::Any
             | StaticType::Function { .. }
-            | StaticType::Lazy(_)
-            | StaticType::MinHeap(_)
-            | StaticType::MaxHeap(_) => {
+            | StaticType::Named(TypeCtor::Lazy | TypeCtor::MinHeap | TypeCtor::MaxHeap, _) => {
                 *found.borrow_mut() = Some(part.clone());
                 true
             }
-            StaticType::Struct { id, .. } => {
+            StaticType::Named(TypeCtor::Struct { id, .. }, _) => {
                 structs.borrow_mut().push(*id);
                 false
             }

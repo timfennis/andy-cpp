@@ -830,18 +830,11 @@ fn may_take_the_same(a: &StaticType, b: &StaticType) -> bool {
     let wildcard = |typ: &StaticType| matches!(typ, StaticType::Var(_) | StaticType::Generic(_));
     match (a, b) {
         _ if wildcard(a) || wildcard(b) => true,
-        (StaticType::Option(x), StaticType::Option(y))
-        | (StaticType::Iterable(x), StaticType::Iterable(y))
-        | (StaticType::List(x), StaticType::List(y))
-        | (StaticType::Lazy(x), StaticType::Lazy(y))
-        | (StaticType::MinHeap(x), StaticType::MinHeap(y))
-        | (StaticType::MaxHeap(x), StaticType::MaxHeap(y))
-        | (StaticType::Deque(x), StaticType::Deque(y)) => may_take_the_same(x, y),
+        (StaticType::Named(x, xs), StaticType::Named(y, ys)) if x == y => {
+            xs.iter().zip(ys).all(|(x, y)| may_take_the_same(x, y))
+        }
         (StaticType::Tuple(xs), StaticType::Tuple(ys)) => {
             xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| may_take_the_same(x, y))
-        }
-        (StaticType::Map { key: k1, value: v1 }, StaticType::Map { key: k2, value: v2 }) => {
-            may_take_the_same(k1, k2) && may_take_the_same(v1, v2)
         }
         // `Any` takes only what another `Any` does.
         _ => a == b,

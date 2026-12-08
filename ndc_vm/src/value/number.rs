@@ -473,7 +473,7 @@ impl AdvancedNumber {
     }
 
     pub fn static_type(&self) -> StaticType {
-        StaticType::Number
+        StaticType::number()
     }
 
     #[must_use]

@@ -1,4 +1,4 @@
-use ndc_core::{StaticType, TypeVar};
+use ndc_core::{StaticType, TypeCtor, TypeVar};
 use ndc_lexer::Span;
 use std::fmt;
 use std::rc::Rc;
@@ -9,9 +9,7 @@ use std::rc::Rc;
 pub(super) fn takes_a_number(typ: &StaticType) -> bool {
     matches!(
         typ,
-        StaticType::Int
-            | StaticType::Float
-            | StaticType::Number
+        StaticType::Named(TypeCtor::Int | TypeCtor::Float | TypeCtor::Number, _)
             | StaticType::Any
             | StaticType::Error
     )
@@ -255,10 +253,10 @@ mod tests {
     fn sample() -> Vec<Bound> {
         vec![
             number(0),
-            holds(StaticType::Int, 1),
+            holds(StaticType::int(), 1),
             holds(StaticType::Never, 1),
             holds(StaticType::Var(TypeVar(7)), 2),
-            holds(StaticType::String, 3),
+            holds(StaticType::string(), 3),
         ]
     }
 
@@ -291,15 +289,18 @@ mod tests {
 
     #[test]
     fn values_of_one_known_type_are_held_as_that_type() {
-        let one = Bounds::new(vec![holds(StaticType::Int, 0), holds(StaticType::Never, 0)])
-            .then(&Bounds::new(vec![holds(StaticType::Int, 0)]));
-        assert_eq!(one.summary().held, Held::One(StaticType::Int));
+        let one = Bounds::new(vec![
+            holds(StaticType::int(), 0),
+            holds(StaticType::Never, 0),
+        ])
+        .then(&Bounds::new(vec![holds(StaticType::int(), 0)]));
+        assert_eq!(one.summary().held, Held::One(StaticType::int()));
         assert_eq!(one.summary().literals, Literals::One(TypeVar(0)));
         assert!(!one.summary().holds_variables);
-        let two = one.then(&Bounds::new(vec![holds(StaticType::String, 1)]));
+        let two = one.then(&Bounds::new(vec![holds(StaticType::string(), 1)]));
         assert_eq!(two.summary().held, Held::Open);
         let unknown = Bounds::new(vec![holds(
-            StaticType::List(Box::new(StaticType::Var(TypeVar(3)))),
+            StaticType::list(StaticType::Var(TypeVar(3))),
             0,
         )]);
         assert_eq!(unknown.summary().held, Held::Open);

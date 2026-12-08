@@ -4,7 +4,7 @@ use crate::error::AnalysisError;
 use crate::overloads::{CallKind, Overloads};
 use itertools::Itertools;
 use ndc_analysis::Binding;
-use ndc_core::{Intrinsic, NodeId, StaticType};
+use ndc_core::{Intrinsic, NodeId, StaticType, TypeCtor};
 use ndc_lexer::Span;
 use ndc_parser::{Expression, ExpressionLocation};
 use ndc_resolver::{Candidates, SymbolId};
@@ -41,7 +41,10 @@ impl Analyser {
             && let Some(help) = crate::error::adding_a_string(types)
         {
             AnalysisError::function_not_found(name, types, span).with_help(help)
-        } else if types.iter().any(|typ| matches!(typ, StaticType::Lazy(_))) {
+        } else if types
+            .iter()
+            .any(|typ| matches!(typ, StaticType::Named(TypeCtor::Lazy, _)))
+        {
             AnalysisError::function_not_found(name, types, span).with_help(
                 "A lazy sequence goes only where a `Lazy` is taken, as a function that takes a list may not be able to make its elements. Make them into a list first, as in `list(xs)`.",
             )

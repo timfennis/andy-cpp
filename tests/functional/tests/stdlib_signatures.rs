@@ -4,7 +4,7 @@
 //! a program pass the checker and then fail as it runs. Errors about values,
 //! as a division by zero or an index out of bounds, are what values can do.
 
-use ndc_interpreter::{Builtins, Interpreter, InterpreterError, StaticType};
+use ndc_interpreter::{Builtins, Interpreter, InterpreterError, StaticType, TypeCtor};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Natives this test doesn't call: they print, read files or input, stop the
@@ -45,11 +45,11 @@ fn is_about_a_type(message: &str) -> bool {
 /// The types each type parameter is tried as.
 fn choices() -> Vec<StaticType> {
     vec![
-        StaticType::Int,
-        StaticType::String,
-        StaticType::Float,
-        StaticType::Bool,
-        StaticType::List(Box::new(StaticType::Int)),
+        StaticType::int(),
+        StaticType::string(),
+        StaticType::float(),
+        StaticType::bool(),
+        StaticType::list(StaticType::int()),
     ]
 }
 
@@ -58,31 +58,33 @@ fn choices() -> Vec<StaticType> {
 fn samples(typ: &StaticType, depth: usize) -> Vec<String> {
     let block = |name: &str, body: String| format!("{{ let {name}: {typ} = {body}; {name} }}");
     match typ {
-        StaticType::Int => vec!["3".into(), "0".into(), "-2".into()],
-        StaticType::Range => vec!["(0..3)".into(), "(2..=1)".into()],
-        StaticType::RangeFrom => vec!["(1..)".into()],
-        StaticType::Float => vec!["1.5".into(), "-0.5".into()],
-        StaticType::Number => vec!["Number(3)".into(), "(1n / 3n)".into()],
-        StaticType::String => vec!["\"ab\"".into(), "\"12\"".into(), "\"\"".into()],
-        StaticType::Bool => vec!["true".into()],
+        StaticType::Named(TypeCtor::Int, _) => vec!["3".into(), "0".into(), "-2".into()],
+        StaticType::Named(TypeCtor::Range, _) => vec!["(0..3)".into(), "(2..=1)".into()],
+        StaticType::Named(TypeCtor::RangeFrom, _) => vec!["(1..)".into()],
+        StaticType::Named(TypeCtor::Float, _) => vec!["1.5".into(), "-0.5".into()],
+        StaticType::Named(TypeCtor::Number, _) => vec!["Number(3)".into(), "(1n / 3n)".into()],
+        StaticType::Named(TypeCtor::String, _) => {
+            vec!["\"ab\"".into(), "\"12\"".into(), "\"\"".into()]
+        }
+        StaticType::Named(TypeCtor::Bool, _) => vec!["true".into()],
         StaticType::Any => vec![
             "{ let a: Any = 3; a }".into(),
             "{ let a: Any = \"s\"; a }".into(),
             "{ let a: Any = [1, 2]; a }".into(),
         ],
         _ if depth > 2 => Vec::new(),
-        StaticType::List(element) => {
-            let elements = first(samples(element, depth + 1), 2);
+        StaticType::Named(TypeCtor::List, element) => {
+            let elements = first(samples(&element[0], depth + 1), 2);
             let mut out = vec![block("l", "[]".into())];
             if !elements.is_empty() {
                 out.push(block("l", format!("[{}]", elements.join(", "))));
             }
             out
         }
-        StaticType::Option(inner) => {
+        StaticType::Named(TypeCtor::Option, inner) => {
             let mut out = vec![block("o", "None".into())];
             out.extend(
-                first(samples(inner, depth + 1), 1)
+                first(samples(&inner[0], depth + 1), 1)
                     .into_iter()
                     .map(|v| format!("Some({v})")),
             );
@@ -99,7 +101,8 @@ fn samples(typ: &StaticType, depth: usize) -> Vec<String> {
                 vec![format!("({}{comma})", parts.join(", "))]
             })
         }
-        StaticType::Map { key, value } => {
+        StaticType::Named(TypeCtor::Map, pair) => {
+            let (key, value) = (&pair[0], &pair[1]);
             let mut out = vec![block("m", "%{}".into())];
             if let (Some(k), Some(v)) = (
                 first(samples(key, depth + 1), 1).pop(),
@@ -109,45 +112,45 @@ fn samples(typ: &StaticType, depth: usize) -> Vec<String> {
             }
             out
         }
-        StaticType::Deque(element) => {
-            let pushes = first(samples(element, depth + 1), 2)
+        StaticType::Named(TypeCtor::Deque, element) => {
+            let pushes = first(samples(&element[0], depth + 1), 2)
                 .into_iter()
                 .map(|v| format!("d.push_back({v}); "))
                 .collect::<String>();
             vec![format!("{{ let d: {typ} = Deque(); {pushes}d }}")]
         }
-        StaticType::MinHeap(element) | StaticType::MaxHeap(element) => {
-            let make = if matches!(typ, StaticType::MinHeap(_)) {
+        StaticType::Named(TypeCtor::MinHeap | TypeCtor::MaxHeap, element) => {
+            let make = if matches!(typ, StaticType::Named(TypeCtor::MinHeap, _)) {
                 "MinHeap"
             } else {
                 "MaxHeap"
             };
-            let pushes = first(samples(element, depth + 1), 2)
+            let pushes = first(samples(&element[0], depth + 1), 2)
                 .into_iter()
                 .map(|v| format!("h.push({v}); "))
                 .collect::<String>();
             vec![format!("{{ let h: {typ} = {make}(); {pushes}h }}")]
         }
-        StaticType::Lazy(element) => {
-            let mut out: Vec<String> = first(samples(element, depth + 1), 1)
+        StaticType::Named(TypeCtor::Lazy, element) => {
+            let mut out: Vec<String> = first(samples(&element[0], depth + 1), 1)
                 .into_iter()
                 .map(|v| format!("repeat({v}).take(2)"))
                 .collect();
             out.push(format!("{{ let l: {typ} = [].lazy; l }}"));
             out
         }
-        StaticType::Iterable(element) => {
+        StaticType::Named(TypeCtor::Iterable, element) => {
             let mut out = Vec::new();
             for container in [
-                StaticType::List(element.clone()),
-                StaticType::Deque(element.clone()),
-                StaticType::MinHeap(element.clone()),
+                StaticType::list(element[0].clone()),
+                StaticType::deque(element[0].clone()),
+                StaticType::min_heap(element[0].clone()),
             ] {
                 out.extend(samples(&container, depth).pop());
             }
-            match element.as_ref() {
-                StaticType::Int => out.push("(0..3)".into()),
-                StaticType::String => out.push("\"abc\"".into()),
+            match &element[0] {
+                StaticType::Named(TypeCtor::Int, _) => out.push("(0..3)".into()),
+                StaticType::Named(TypeCtor::String, _) => out.push("\"abc\"".into()),
                 _ => {}
             }
             out

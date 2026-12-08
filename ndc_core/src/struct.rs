@@ -14,10 +14,7 @@ pub struct StructInfo {
 
 impl StructInfo {
     pub fn static_type(&self) -> StaticType {
-        StaticType::Struct {
-            id: self.id,
-            name: self.name.clone(),
-        }
+        StaticType::structure(self.id, self.name.clone())
     }
 
     pub fn constructor_type(&self) -> StaticType {

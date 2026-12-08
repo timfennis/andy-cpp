@@ -1,7 +1,6 @@
 use crate::types::Unshared;
 use itertools::Itertools;
-use ndc_core::StaticType;
-use ndc_core::static_type::StaticTypeConstructionError;
+use ndc_core::{StaticType, StaticTypeConstructionError, TypeCtor};
 use ndc_lexer::Span;
 use ndc_resolver::NameResolutionError;
 
@@ -135,13 +134,6 @@ impl AnalysisError {
 
     pub(crate) fn invalid_type_annotation(err: &StaticTypeConstructionError, span: Span) -> Self {
         Self::new(err.to_string(), span).with_help(err.help_text())
-    }
-
-    pub(crate) fn type_does_not_take_generic_args(name: &str, span: Span) -> Self {
-        Self::new(
-            format!("type `{name}` does not take generic arguments"),
-            span,
-        )
     }
 
     /// `name::<…>` given `given` type arguments, where the functions `name`
@@ -387,10 +379,12 @@ impl AnalysisError {
             .with_note(*first_span, &format!("this is {}", with_article(first)))
         };
         let convert = match (first, second) {
-            (StaticType::Int, StaticType::Float) | (StaticType::Float, StaticType::Int) => {
+            (StaticType::Named(TypeCtor::Int, _), StaticType::Named(TypeCtor::Float, _))
+            | (StaticType::Named(TypeCtor::Float, _), StaticType::Named(TypeCtor::Int, _)) => {
                 Some("float(x)")
             }
-            (StaticType::String, _) | (_, StaticType::String) => Some("string(x)"),
+            (StaticType::Named(TypeCtor::String, _), _)
+            | (_, StaticType::Named(TypeCtor::String, _)) => Some("string(x)"),
             _ => None,
         };
         let same = match convert {
@@ -553,10 +547,10 @@ impl AnalysisError {
             StaticType::Function { .. } => {
                 "`==` says two functions are equal only when they're the same one."
             }
-            StaticType::Lazy(_) => {
+            StaticType::Named(TypeCtor::Lazy, _) => {
                 "`==` says two lazy sequences are equal only when they're the same one."
             }
-            StaticType::MinHeap(_) | StaticType::MaxHeap(_) => {
+            StaticType::Named(TypeCtor::MinHeap | TypeCtor::MaxHeap, _) => {
                 "`==` says two heaps are equal only when they're the same one."
             }
             _ => "An `Any` could hold a function, a lazy sequence or a heap.",
@@ -897,15 +891,25 @@ fn cast_out_of_any(example: &str) -> String {
 /// know `+` for joining text from other languages write: `++` joins two
 /// strings, and `<>` joins anything as strings.
 pub(crate) fn adding_a_string(types: &[StaticType]) -> Option<&'static str> {
-    let is_number =
-        |t: &StaticType| matches!(t, StaticType::Int | StaticType::Float | StaticType::Number);
+    let is_number = |t: &StaticType| {
+        matches!(
+            t,
+            StaticType::Named(TypeCtor::Int | TypeCtor::Float | TypeCtor::Number, _)
+        )
+    };
     match types {
-        [StaticType::String, StaticType::String] => {
-            Some("`+` adds numbers. Join two strings with `++`, as in `\"ab\" ++ \"cd\"`")
+        [
+            StaticType::Named(TypeCtor::String, _),
+            StaticType::Named(TypeCtor::String, _),
+        ] => Some("`+` adds numbers. Join two strings with `++`, as in `\"ab\" ++ \"cd\"`"),
+        [StaticType::Named(TypeCtor::String, _), other]
+        | [other, StaticType::Named(TypeCtor::String, _)]
+            if is_number(other) =>
+        {
+            Some(
+                "`+` adds numbers. `<>` joins both sides as strings, as in `\"total: \" <> 12`. To add a number written as a string, convert it first, as in `int(\"12\") + 1`",
+            )
         }
-        [StaticType::String, other] | [other, StaticType::String] if is_number(other) => Some(
-            "`+` adds numbers. `<>` joins both sides as strings, as in `\"total: \" <> 12`. To add a number written as a string, convert it first, as in `int(\"12\") + 1`",
-        ),
         _ => None,
     }
 }

@@ -159,11 +159,11 @@ fn map_type_path(p: &syn::TypePath) -> syn::Result<TokenStream> {
 
     match segment.ident.to_string().as_str() {
         "i32" | "i64" | "isize" | "u32" | "u64" | "usize" | "BigInt" => {
-            Ok(quote! { ndc_core::StaticType::Int })
+            Ok(quote! { ndc_core::StaticType::int() })
         }
-        "f32" | "f64" => Ok(quote! { ndc_core::StaticType::Float }),
-        "bool" => Ok(quote! { ndc_core::StaticType::Bool }),
-        "String" | "str" => Ok(quote! { ndc_core::StaticType::String }),
+        "f32" | "f64" => Ok(quote! { ndc_core::StaticType::float() }),
+        "bool" => Ok(quote! { ndc_core::StaticType::bool() }),
+        "String" | "str" => Ok(quote! { ndc_core::StaticType::string() }),
         "Vec" | "List" => match &segment.arguments {
             syn::PathArguments::AngleBracketed(args) => {
                 let inner = args
@@ -172,12 +172,12 @@ fn map_type_path(p: &syn::TypePath) -> syn::Result<TokenStream> {
                     .ok_or_else(|| syn::Error::new_spanned(segment, "Vec<> requires inner type"))?;
                 if let syn::GenericArgument::Type(inner_ty) = inner {
                     let mapped = map_type(inner_ty)?;
-                    Ok(quote! { ndc_core::StaticType::List(Box::new(#mapped)) })
+                    Ok(quote! { ndc_core::StaticType::list(#mapped) })
                 } else {
                     Err(syn::Error::new_spanned(inner, "Vec inner not a type"))
                 }
             }
-            _ => Ok(quote! { ndc_core::StaticType::List(Box::new(ndc_core::StaticType::Any)) }),
+            _ => Ok(quote! { ndc_core::StaticType::list(ndc_core::StaticType::Any) }),
         },
         "VecDeque" | "Deque" => match &segment.arguments {
             syn::PathArguments::AngleBracketed(args) => {
@@ -186,15 +186,15 @@ fn map_type_path(p: &syn::TypePath) -> syn::Result<TokenStream> {
                 })?;
                 if let syn::GenericArgument::Type(inner_ty) = inner {
                     let mapped = map_type(inner_ty)?;
-                    Ok(quote! { ndc_core::StaticType::Deque(Box::new(#mapped)) })
+                    Ok(quote! { ndc_core::StaticType::deque(#mapped) })
                 } else {
                     Err(syn::Error::new_spanned(inner, "VecDeque inner not a type"))
                 }
             }
             _ => Ok(quote! {
-                ndc_core::StaticType::Deque(Box::new(
+                ndc_core::StaticType::deque(
                     ndc_core::StaticType::Any
-                ))
+                )
             }),
         },
         "DefaultMap" | "HashMap" | "Map" => match &segment.arguments {
@@ -202,22 +202,20 @@ fn map_type_path(p: &syn::TypePath) -> syn::Result<TokenStream> {
                 let mut iter = args.args.iter();
                 let Some(syn::GenericArgument::Type(key_ty)) = iter.next() else {
                     return Ok(
-                        quote! { ndc_core::StaticType::Map { key: Box::new(ndc_core::StaticType::Any), value: Box::new(ndc_core::StaticType::Any) } },
+                        quote! { ndc_core::StaticType::map(ndc_core::StaticType::Any, ndc_core::StaticType::Any) },
                     );
                 };
                 let Some(syn::GenericArgument::Type(val_ty)) = iter.next() else {
                     return Ok(
-                        quote! { ndc_core::StaticType::Map { key: Box::new(ndc_core::StaticType::Any), value: Box::new(ndc_core::StaticType::Any) } },
+                        quote! { ndc_core::StaticType::map(ndc_core::StaticType::Any, ndc_core::StaticType::Any) },
                     );
                 };
                 let key_mapped = map_type(key_ty)?;
                 let val_mapped = map_type(val_ty)?;
-                Ok(
-                    quote! { ndc_core::StaticType::Map { key: Box::new(#key_mapped), value: Box::new(#val_mapped) } },
-                )
+                Ok(quote! { ndc_core::StaticType::map(#key_mapped, #val_mapped) })
             }
             _ => Ok(
-                quote! { ndc_core::StaticType::Map { key: Box::new(ndc_core::StaticType::Any), value: Box::new(ndc_core::StaticType::Any) } },
+                quote! { ndc_core::StaticType::map(ndc_core::StaticType::Any, ndc_core::StaticType::Any) },
             ),
         },
         "MinHeap" => match &segment.arguments {
@@ -227,15 +225,15 @@ fn map_type_path(p: &syn::TypePath) -> syn::Result<TokenStream> {
                 })?;
                 if let syn::GenericArgument::Type(inner_ty) = inner {
                     let mapped = map_type(inner_ty)?;
-                    Ok(quote! { ndc_core::StaticType::MinHeap(Box::new(#mapped)) })
+                    Ok(quote! { ndc_core::StaticType::min_heap(#mapped) })
                 } else {
                     Err(syn::Error::new_spanned(inner, "MinHeap inner not a type"))
                 }
             }
             _ => Ok(quote! {
-                ndc_core::StaticType::MinHeap(Box::new(
+                ndc_core::StaticType::min_heap(
                     ndc_core::StaticType::Any
-                ))
+                )
             }),
         },
         "MaxHeap" => match &segment.arguments {
@@ -245,7 +243,7 @@ fn map_type_path(p: &syn::TypePath) -> syn::Result<TokenStream> {
                 })?;
                 if let syn::GenericArgument::Type(inner_ty) = inner {
                     let mapped = map_type(inner_ty)?;
-                    Ok(quote! { ndc_core::StaticType::MaxHeap(Box::new(#mapped)) })
+                    Ok(quote! { ndc_core::StaticType::max_heap(#mapped) })
                 } else {
                     Err(syn::Error::new_spanned(inner, "MaxHeap inner not a type"))
                 }
@@ -262,7 +260,7 @@ fn map_type_path(p: &syn::TypePath) -> syn::Result<TokenStream> {
                 })?;
                 if let syn::GenericArgument::Type(inner_ty) = inner {
                     let mapped = map_type(inner_ty)?;
-                    Ok(quote! { ndc_core::StaticType::Option(Box::new(#mapped)) })
+                    Ok(quote! { ndc_core::StaticType::option(#mapped) })
                 } else {
                     Err(syn::Error::new_spanned(inner, "Option inner not a type"))
                 }
@@ -288,7 +286,7 @@ fn map_type_path(p: &syn::TypePath) -> syn::Result<TokenStream> {
                 "Result requires angle bracketed arguments",
             )),
         },
-        "AdvancedNumber" => Ok(quote! { ndc_core::StaticType::Number }),
+        "AdvancedNumber" => Ok(quote! { ndc_core::StaticType::number() }),
         "Value" | "EvaluationResult" => Ok(quote! { ndc_core::StaticType::Any }),
         unmatched => Err(syn::Error::new_spanned(
             segment,

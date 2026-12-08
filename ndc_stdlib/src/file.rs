@@ -77,7 +77,7 @@ pub fn register_io(env: &mut FunctionRegistry<NativeSpec>) {
         "Reads all of standard input and returns it as a string. A second call returns an empty string, as the first read everything.",
         move || StaticType::Function {
             parameters: Some(vec![]),
-            return_type: Box::new(StaticType::String),
+            return_type: Box::new(StaticType::string()),
         },
         move || NativeFunc::WithVm(Box::new(|_args, vm| Ok(Value::string(vm.read_input()?)))),
     );

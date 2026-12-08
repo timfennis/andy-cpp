@@ -591,14 +591,14 @@ mod tests {
 
     #[test]
     fn general_completion_groups_overloads_by_arity() {
-        use StaticType::{Float, Int, Number};
+        let (float, int, number) = (StaticType::float, StaticType::int, StaticType::number);
         let overloads = vec![
-            native("randf", &[], Float),
-            native("randf", &[Int], Float),
-            native("randf", &[Float], Float),
-            native("randf", &[Number], Float),
-            native("randf", &[Int, Int], Float),
-            native("randf", &[Number, Number], Float),
+            native("randf", &[], float()),
+            native("randf", &[int()], float()),
+            native("randf", &[float()], float()),
+            native("randf", &[number()], float()),
+            native("randf", &[int(), int()], float()),
+            native("randf", &[number(), number()], float()),
         ];
         let items = complete_at_end(&DocumentState::from_source(String::new()), &overloads);
 
@@ -616,13 +616,13 @@ mod tests {
 
     #[test]
     fn dot_completion_groups_only_overloads_that_accept_the_receiver() {
-        use StaticType::{Float, Int, Number};
+        let (float, int, number) = (StaticType::float, StaticType::int, StaticType::number);
         let overloads = vec![
-            native("randf", &[], Float),            // no receiver parameter
-            native("randf", &[Int], Float),         // survives
-            native("randf", &[Float], Float),       // Int is not a Float
-            native("randf", &[Int, Number], Float), // survives, folds with next
-            native("randf", &[Int, Int], Float),
+            native("randf", &[], float()),                // no receiver parameter
+            native("randf", &[int()], float()),           // survives
+            native("randf", &[float()], float()),         // Int is not a Float
+            native("randf", &[int(), number()], float()), // survives, folds with next
+            native("randf", &[int(), int()], float()),
         ];
         // Receiver is Int, so only overloads whose first parameter accepts Int
         // survive; the receiver is then omitted from the displayed signature.
@@ -636,12 +636,12 @@ mod tests {
 
     #[test]
     fn merged_type_display_shows_a_common_supertype_or_a_union() {
-        let list = StaticType::List(Box::new(StaticType::Int));
-        let seq = StaticType::Iterable(Box::new(StaticType::Int));
+        let list = StaticType::list(StaticType::int());
+        let seq = StaticType::iterable(StaticType::int());
         assert_eq!(merged_type_display(&[&list, &seq]), seq.to_string());
         assert_eq!(
-            merged_type_display(&[&StaticType::Int, &StaticType::Float]),
-            format!("{} | {}", StaticType::Int, StaticType::Float)
+            merged_type_display(&[&StaticType::int(), &StaticType::float()]),
+            format!("{} | {}", StaticType::int(), StaticType::float())
         );
     }
 

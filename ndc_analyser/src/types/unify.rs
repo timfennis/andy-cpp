@@ -3,7 +3,7 @@
 use super::TypeVars;
 use super::store::Undo;
 use ndc_core::collections::HashSet;
-use ndc_core::{StaticType, TypeVar};
+use ndc_core::{StaticType, TypeCtor, TypeVar};
 
 /// What [`TypeVars::bind_arguments`] puts off while it passes the arguments.
 #[derive(Debug)]
@@ -97,20 +97,13 @@ impl TypeVars {
             // A failed check's type is every type, so nothing built from it
             // fails again.
             (StaticType::Error, _) | (_, StaticType::Error) => true,
-            (StaticType::Option(x), StaticType::Option(y))
-            | (StaticType::Iterable(x), StaticType::Iterable(y))
-            | (StaticType::List(x), StaticType::List(y))
-            | (StaticType::Lazy(x), StaticType::Lazy(y))
-            | (StaticType::MinHeap(x), StaticType::MinHeap(y))
-            | (StaticType::MaxHeap(x), StaticType::MaxHeap(y))
-            | (StaticType::Deque(x), StaticType::Deque(y))
-            | (StaticType::Spread(x), StaticType::Spread(y)) => self.unify(x, y),
+            // Every pair of type arguments is unified, even after one fails.
+            (StaticType::Named(x, xs), StaticType::Named(y, ys)) if x == y => xs
+                .iter()
+                .zip(ys)
+                .fold(true, |same, (x, y)| self.unify(x, y) && same),
+            (StaticType::Spread(x), StaticType::Spread(y)) => self.unify(x, y),
             (StaticType::Tuple(xs), StaticType::Tuple(ys)) => self.unify_tuples(xs, ys),
-            (StaticType::Map { key: k1, value: v1 }, StaticType::Map { key: k2, value: v2 }) => {
-                let keys = self.unify(k1, k2);
-                let values = self.unify(v1, v2);
-                keys && values
-            }
             (
                 StaticType::Function {
                     parameters: p1,
@@ -371,19 +364,22 @@ impl TypeVars {
             // check failed leaves the literal's type what the literal says.
             (StaticType::Var(var), StaticType::Error) if self.is_literal(*var) => true,
             (StaticType::Var(var), StaticType::Any) if self.is_literal(*var) => false,
-            (StaticType::Iterable(_), StaticType::Var(var)) if !self.is_literal(*var) => true,
-            // So does a tuple whose elements aren't known yet: `(x, 1)`
-            // iterates as Ints once `x` is one. And so does a map whose
-            // values aren't, which iterates as its keys if it's a set.
-            (StaticType::Iterable(_), StaticType::Tuple(_) | StaticType::Map { .. })
-                if self.waits_to_iterate(&argument) =>
+            (StaticType::Named(TypeCtor::Iterable, _), StaticType::Var(var))
+                if !self.is_literal(*var) =>
             {
                 true
             }
+            // So does a tuple whose elements aren't known yet: `(x, 1)`
+            // iterates as Ints once `x` is one. And so does a map whose
+            // values aren't, which iterates as its keys if it's a set.
+            (
+                StaticType::Named(TypeCtor::Iterable, _),
+                StaticType::Tuple(_) | StaticType::Named(TypeCtor::Map, _),
+            ) if self.waits_to_iterate(&argument) => true,
             // A literal passed for an `Iterable<T>` is the sequence it holds,
             // as `["a"]` passed to `len` is a `[String]`: only a
             // parameter is ever an `Iterable` itself.
-            (StaticType::Iterable(_), StaticType::Var(var)) => {
+            (StaticType::Named(TypeCtor::Iterable, _), StaticType::Var(var)) => {
                 let Some(held) = self
                     .literal_defaults(*var)
                     .and_then(|defaults| defaults.into_iter().next())
@@ -411,7 +407,10 @@ impl TypeVars {
             // An `Any` takes a cast to be a sequence.
             // A lazy sequence iterates, but isn't an `Iterable`: a function
             // that takes one may not be able to make its elements.
-            (StaticType::Iterable(_), StaticType::Any | StaticType::Lazy(_)) => false,
+            (
+                StaticType::Named(TypeCtor::Iterable, _),
+                StaticType::Any | StaticType::Named(TypeCtor::Lazy, _),
+            ) => false,
             (
                 StaticType::Function {
                     parameters: expected,
@@ -441,13 +440,17 @@ impl TypeVars {
                 // as any value does.
                 parameters
                     && match self.shallow(p) {
-                        StaticType::Iterable(_) if self.resolve(a).is_set() => false,
-                        StaticType::Iterable(_) | StaticType::Any => self.bind_argument(p, a),
+                        StaticType::Named(TypeCtor::Iterable, _) if self.resolve(a).is_set() => {
+                            false
+                        }
+                        StaticType::Named(TypeCtor::Iterable, _) | StaticType::Any => {
+                            self.bind_argument(p, a)
+                        }
                         _ => self.unify(p, a),
                     }
             }
-            (StaticType::Iterable(p), _) => match self.element_type(&argument) {
-                Some(element) => self.bind_argument(p, &element),
+            (StaticType::Named(TypeCtor::Iterable, p), _) => match self.element_type(&argument) {
+                Some(element) => self.bind_argument(&p[0], &element),
                 None => false,
             },
             _ => self.unify(&parameter, &argument),
@@ -464,12 +467,20 @@ impl TypeVars {
     /// values aren't known yet is passed as its pairs.
     pub(super) fn passes(&mut self, expected: &StaticType, takes: &StaticType) -> bool {
         match (self.shallow(takes), self.resolve(expected)) {
-            (StaticType::Iterable(_), map @ StaticType::Map { .. }) if map.is_set() => false,
-            (StaticType::Iterable(element), StaticType::Map { key, value }) => {
-                let pair = StaticType::Tuple(vec![*key, *value]);
-                self.bind_argument(&element, &pair)
+            (
+                StaticType::Named(TypeCtor::Iterable, _),
+                map @ StaticType::Named(TypeCtor::Map, _),
+            ) if map.is_set() => false,
+            (
+                StaticType::Named(TypeCtor::Iterable, element),
+                StaticType::Named(TypeCtor::Map, pair),
+            ) => {
+                let pair = StaticType::Tuple(pair.into_vec());
+                self.bind_argument(&element[0], &pair)
             }
-            (StaticType::Iterable(_) | StaticType::Any, _) => self.bind_argument(takes, expected),
+            (StaticType::Named(TypeCtor::Iterable, _) | StaticType::Any, _) => {
+                self.bind_argument(takes, expected)
+            }
             _ => self.unify(expected, takes),
         }
     }
@@ -481,8 +492,10 @@ impl TypeVars {
     /// parameter its function declares is never a set to its function.
     pub(crate) fn waits_to_iterate(&self, typ: &StaticType) -> bool {
         match self.resolve(typ) {
-            StaticType::Map { value, .. } => match *value {
-                StaticType::Var(var) => !self.is_type_parameter(&value) && self.may_hold_any(var),
+            StaticType::Named(TypeCtor::Map, pair) => match &pair[1] {
+                value @ StaticType::Var(var) => {
+                    !self.is_type_parameter(value) && self.may_hold_any(*var)
+                }
                 _ => false,
             },
             StaticType::Var(var) => self.may_hold_any(var),
