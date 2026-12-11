@@ -1,0 +1,6 @@
+// An error in the function `sort_by` compares with is reported where it
+// happened in that function, `[a][a]`, not at `sort_by`. The expected error
+// ends with the span, which counts bytes from the start of this file.
+let xs = [3, 1, 2];
+xs.sort_by(fn(a, b) { [a][a] - b });
+// expect-error: message: "index 1 is out of bounds for a list of 1 element", span: Some(Span { source_id: SourceId(0), offset: 266, length: 1 })

@@ -361,7 +361,7 @@ mod inner {
 
     /// Sorts `values` by what `comp` says of each pair of them.
     fn sort_values(values: &mut [Value], comp: &mut VmCallable<'_>) -> anyhow::Result<()> {
-        let mut err: Option<String> = None;
+        let mut err: Option<anyhow::Error> = None;
         values.sort_by(|left, right| {
             if err.is_some() {
                 return Ordering::Equal;
@@ -370,18 +370,18 @@ mod inner {
                 Ok(ret) => match ret.cmp_to_zero() {
                     Ok(ord) => ord,
                     Err(e) => {
-                        err = Some(e);
+                        err = Some(anyhow::anyhow!(e));
                         Ordering::Equal
                     }
                 },
                 Err(e) => {
-                    err = Some(e.message.into());
+                    err = Some(anyhow::anyhow!(e));
                     Ordering::Equal
                 }
             }
         });
         if let Some(e) = err {
-            return Err(anyhow::anyhow!(e));
+            return Err(e);
         }
         Ok(())
     }
