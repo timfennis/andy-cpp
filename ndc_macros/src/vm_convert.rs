@@ -488,9 +488,11 @@ fn try_vm_return_type(ty: &syn::Type) -> Option<(TokenStream, TokenStream)> {
         return Some((
             quote! {
                 // An error of the program, from a function the native
-                // called, keeps its help; the VM gives it the native's span.
+                // called, keeps its span and help: `[5].map(fn(i) => xs[i])`
+                // fails at `xs[i]`, not at `map`. The VM gives an error the
+                // native made itself the native's span.
                 let result = result.map_err(|e| match ::anyhow::Error::from(e).downcast::<ndc_vm::error::VmError>() {
-                    Ok(error) => ndc_vm::error::VmError { span: None, ..error },
+                    Ok(error) => error,
                     Err(e) => ndc_vm::error::VmError::native(e.to_string()),
                 })?;
                 #inner_code
