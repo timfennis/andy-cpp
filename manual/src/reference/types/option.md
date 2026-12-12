@@ -23,7 +23,7 @@ print(my_list.first?);    // Some(1)
 
 let empty = [];
 print(empty.first?());    // None
-empty.first();            // ERROR: collection is empty
+empty.first();            // ERROR: the list is empty, so it has no first element
 ```
 
 The list accessors `get?` and `index?` give `None` when the index is past the end (see [List](./list.md#element-accessors)):

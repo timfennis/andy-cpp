@@ -391,16 +391,9 @@ fn fold(
 
 /// An element of a lazy sequence that `first` or `last` reads: what it's
 /// called, its documentation, its signature, whether it takes a function,
-/// whether it reads to the end, and the error it gives when it finds no
-/// element, if it doesn't give an `Option`.
-type End = (
-    &'static str,
-    &'static str,
-    &'static str,
-    bool,
-    bool,
-    Option<&'static str>,
-);
+/// whether it reads to the end, and whether it gives an error when it finds
+/// no element, instead of an `Option`.
+type End = (&'static str, &'static str, &'static str, bool, bool, bool);
 
 /// `first`, `last`, their `?` forms, each with and without a function, and
 /// `find`, the same as `first` with a function.
@@ -412,7 +405,7 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
             "<T>(Lazy<T>) -> T",
             false,
             false,
-            Some("collection is empty"),
+            true,
         ),
         (
             "first?",
@@ -420,7 +413,7 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
             "<T>(Lazy<T>) -> Option<T>",
             false,
             false,
-            None,
+            false,
         ),
         (
             "last",
@@ -428,7 +421,7 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
             "<T>(Lazy<T>) -> T",
             false,
             true,
-            Some("collection is empty"),
+            true,
         ),
         (
             "last?",
@@ -436,7 +429,7 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
             "<T>(Lazy<T>) -> Option<T>",
             false,
             true,
-            None,
+            false,
         ),
         (
             "first",
@@ -444,7 +437,7 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
             "<T>(Lazy<T>, fn(T) -> Bool) -> T",
             true,
             false,
-            Some("first did not find anything"),
+            true,
         ),
         (
             "first?",
@@ -452,7 +445,7 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
             "<T>(Lazy<T>, fn(T) -> Bool) -> Option<T>",
             true,
             false,
-            None,
+            false,
         ),
         (
             "last",
@@ -460,7 +453,7 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
             "<T>(Lazy<T>, fn(T) -> Bool) -> T",
             true,
             true,
-            Some("last did not find anything"),
+            true,
         ),
         (
             "last?",
@@ -468,7 +461,7 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
             "<T>(Lazy<T>, fn(T) -> Bool) -> Option<T>",
             true,
             true,
-            None,
+            false,
         ),
         (
             "find",
@@ -476,10 +469,10 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
             "<T>(Lazy<T>, fn(T) -> Bool) -> T",
             true,
             false,
-            Some("find did not find anything"),
+            true,
         ),
     ];
-    for (name, doc, signature, takes_function, to_the_end, error) in ends {
+    for (name, doc, signature, takes_function, to_the_end, errs) in ends {
         with_vm(env, name, doc, signature, move |args, vm| {
             let predicate = if takes_function {
                 Some(function_of(&args[1]))
@@ -502,9 +495,12 @@ fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
                     }
                 }
             }
-            match error {
-                Some(error) => found.ok_or_else(|| VmError::native(error)),
-                None => Ok(Value::option(found)),
+            if !errs {
+                Ok(Value::option(found))
+            } else if takes_function {
+                found.ok_or_else(|| VmError::native(format!("{name} did not find anything")))
+            } else {
+                found.ok_or_else(|| crate::sequence::no_element(&args[0], to_the_end))
             }
         });
     }

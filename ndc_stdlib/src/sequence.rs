@@ -18,9 +18,40 @@
 use anyhow::anyhow;
 use itertools::Itertools;
 use ndc_macros::export_module;
+use ndc_vm::error::{Help, VmError};
 use ndc_vm::value::{Object, Value};
 use ndc_vm::{ValueIter, VmCallable};
 use std::cmp::Ordering;
+
+static FIRST_OR_NONE: Help =
+    Help("Use `first?` to get `None` instead of an error when there may be no first element");
+static LAST_OR_NONE: Help =
+    Help("Use `last?` to get `None` instead of an error when there may be no last element");
+
+/// The error `first` (or `last`, when `last` is set) gives for `seq`, which
+/// has no elements: "the range 5..5 is empty, so it has no first element",
+/// with help that points to `first?`.
+pub(crate) fn no_element(seq: &Value, last: bool) -> VmError {
+    let (end, help) = if last {
+        ("last", &LAST_OR_NONE)
+    } else {
+        ("first", &FIRST_OR_NONE)
+    };
+    let (what, unit) = match seq {
+        Value::Object(object) => match object.as_ref() {
+            Object::Range(range) => (format!("the range {range}"), "element"),
+            Object::List(_) => ("the list".to_string(), "element"),
+            Object::Tuple(_) => ("the tuple".to_string(), "element"),
+            Object::Deque(_) => ("the deque".to_string(), "element"),
+            Object::String(_) => ("the string".to_string(), "character"),
+            Object::MinHeap(_) | Object::MaxHeap(_) => ("the heap".to_string(), "element"),
+            Object::Lazy(_) => ("the lazy sequence".to_string(), "element"),
+            _ => ("the collection".to_string(), "element"),
+        },
+        _ => ("the collection".to_string(), "element"),
+    };
+    VmError::native(format!("{what} is empty, so it has no {end} {unit}")).with_help(help)
+}
 
 pub(crate) fn try_sort_by<T, E>(
     v: &mut [T],
@@ -392,7 +423,7 @@ mod inner {
         let mut keyed = values
             .drain(..)
             .map(|value| Ok((key.call(std::slice::from_ref(&value))?, value)))
-            .collect::<Result<Vec<_>, ndc_vm::VmError>>()
+            .collect::<Result<Vec<_>, VmError>>()
             .map_err(|e| anyhow!(e))?;
         try_sort_by(&mut keyed, |(a, _), (b, _)| {
             a.try_cmp(b).map_err(|e: String| anyhow!(e))
@@ -541,8 +572,10 @@ mod inner {
 
     /// Returns the first element of the sequence, or results in an error if it's empty.
     #[function(signature = "<T>(Iterable<T>) -> T")]
-    pub fn first(mut seq: ValueIter) -> anyhow::Result<Value> {
-        seq.next().ok_or_else(|| anyhow!("collection is empty"))
+    pub fn first(seq: Value) -> anyhow::Result<Value> {
+        Ok(ValueIter::of(&seq)
+            .next()
+            .ok_or_else(|| no_element(&seq, false))?)
     }
 
     /// Returns the first element of the sequence, or `None` if it's empty.
@@ -554,9 +587,9 @@ mod inner {
     /// Returns the last element of the sequence, or results in an error if it's empty.
     #[function(signature = "<T>(Iterable<T>) -> T")]
     pub fn last(seq: Value) -> anyhow::Result<Value> {
-        backwards(&seq, "last")?
+        Ok(backwards(&seq, "last")?
             .next()
-            .ok_or_else(|| anyhow!("collection is empty"))
+            .ok_or_else(|| no_element(&seq, true))?)
     }
 
     /// Returns the last element of the sequence, or `None` if it's empty.

@@ -1,0 +1,4 @@
+// `first` of an empty range says which range it was.
+// expect-error: the range 5..5 is empty, so it has no first element
+let ranges = [1..3, 5..5];
+ranges.sort_by_key(fn(r) => (r.first, r.last));
