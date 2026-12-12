@@ -48,6 +48,10 @@ pub enum TypeCtor {
         id: StructId,
         name: Box<str>,
     },
+    /// A type a native library declares, which the language knows only by
+    /// name. Its values are
+    /// `Object::Opaque`, and only the natives that take it look inside.
+    Opaque(&'static str),
 }
 
 impl TypeCtor {
@@ -63,7 +67,8 @@ impl TypeCtor {
             | Self::String
             | Self::Range
             | Self::RangeFrom
-            | Self::Struct { .. } => 0,
+            | Self::Struct { .. }
+            | Self::Opaque(_) => 0,
             Self::Option
             | Self::Iterable
             | Self::List
@@ -96,6 +101,7 @@ impl TypeCtor {
             Self::Deque => "Deque",
             Self::Map => "Map",
             Self::Struct { name, .. } => name,
+            Self::Opaque(name) => name,
         }
     }
 }
@@ -144,6 +150,16 @@ impl NamedType {
             .iter()
             .find(|(builtin, _)| *builtin == name)
             .map(|(_, named)| named)
+    }
+
+    /// What `name` names if it's a built-in type name or one of the
+    /// `opaque` types the natives declare.
+    #[must_use]
+    pub fn builtin_or_opaque(name: &str, opaque: &[&'static str]) -> Option<Self> {
+        Self::builtin(name).cloned().or_else(|| {
+            let opaque = opaque.iter().find(|it| **it == name)?;
+            Some(Self::Constructor(TypeCtor::Opaque(opaque)))
+        })
     }
 
     /// The type `name`, which names this, names with the type arguments

@@ -18,17 +18,35 @@ pub use type_constructor::{NamedType, StaticTypeConstructionError, TypeCtor};
 /// registered, which is the order of their global slots.
 pub struct FunctionRegistry<T> {
     functions: Vec<T>,
+    opaque_types: Vec<&'static str>,
 }
 
 impl<T> Default for FunctionRegistry<T> {
     fn default() -> Self {
-        Self { functions: vec![] }
+        Self {
+            functions: vec![],
+            opaque_types: vec![],
+        }
     }
 }
 
 impl<T> FunctionRegistry<T> {
     pub fn declare_global_fn(&mut self, f: T) {
         self.functions.push(f)
+    }
+
+    /// Declares `name` as a type whose values only natives make and look
+    /// inside, a [`TypeCtor::Opaque`]: after
+    /// `declare_opaque_type("Matrix")`, signatures and programs can say
+    /// `Matrix`.
+    pub fn declare_opaque_type(&mut self, name: &'static str) {
+        self.opaque_types.push(name);
+    }
+
+    /// The opaque types, in declaration order.
+    #[must_use]
+    pub fn opaque_types(&self) -> &[&'static str] {
+        &self.opaque_types
     }
 
     /// The natives, in registration order.

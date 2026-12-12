@@ -53,7 +53,8 @@ impl ValueIter {
             | Object::Function(_)
             | Object::Struct { .. }
             | Object::Cursor(_)
-            | Object::LazyCursor(_) => false,
+            | Object::LazyCursor(_)
+            | Object::Opaque(_) => false,
         }
     }
 
@@ -81,7 +82,8 @@ impl ValueIter {
             | Object::Struct { .. }
             | Object::Lazy(_)
             | Object::Cursor(_)
-            | Object::LazyCursor(_) => return None,
+            | Object::LazyCursor(_)
+            | Object::Opaque(_) => return None,
         })
     }
 

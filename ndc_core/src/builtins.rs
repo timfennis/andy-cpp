@@ -23,6 +23,11 @@ pub trait Builtins {
 
     /// Which intrinsic the built-in in `slot` is, if it's one.
     fn intrinsic(&self, slot: usize) -> Option<Intrinsic>;
+
+    /// The opaque types the natives declare, which a program may name.
+    fn opaque_types(&self) -> &[&'static str] {
+        &[]
+    }
 }
 
 /// Built-ins listed with their types, as tests give them.

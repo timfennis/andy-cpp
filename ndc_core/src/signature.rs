@@ -17,11 +17,21 @@ impl StaticType {
     /// spread into it, and each is spread into a parameter: `<..A,
     /// ..B>((..A), (..B)) -> (..A, ..B)` concatenates two tuples.
     pub fn signature(text: &str) -> Result<Self, String> {
+        Self::signature_with_opaque_types(text, &[])
+    }
+
+    /// [`Self::signature`] for a signature that may name the `opaque`
+    /// types the natives declare, as `(Matrix, Int) -> Matrix`.
+    pub fn signature_with_opaque_types(
+        text: &str,
+        opaque: &[&'static str],
+    ) -> Result<Self, String> {
         let mut parser = SignatureParser {
             tokens: tokenize(text)?,
             position: 0,
             generics: Vec::new(),
             spreads: Vec::new(),
+            opaque,
         };
         let signature = parser.signature()?;
         if let Some(token) = parser.peek() {
@@ -125,6 +135,8 @@ struct SignatureParser<'a> {
     /// The ones of them declared as `..R`, which stand for a tuple type
     /// spread into a tuple.
     spreads: Vec<&'a str>,
+    /// The opaque types the natives declare.
+    opaque: &'a [&'static str],
 }
 
 impl<'a> SignatureParser<'a> {
@@ -283,7 +295,7 @@ impl<'a> SignatureParser<'a> {
                 } else {
                     Vec::new()
                 };
-                NamedType::builtin(name)
+                NamedType::builtin_or_opaque(name, self.opaque)
                     .ok_or_else(|| StaticTypeConstructionError::unknown(name))
                     .and_then(|named| named.apply(name, arguments))
                     .map_err(|error| error.to_string())

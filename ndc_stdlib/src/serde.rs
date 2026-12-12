@@ -124,6 +124,7 @@ fn object_to_json(
         Object::Function(_) => {
             bail!("cannot convert a function to JSON")
         }
+        Object::Opaque(value) => bail!("cannot convert a {} to JSON", value.type_name()),
         Object::String(s) => Ok(json!(&*s.borrow())),
         Object::Tuple(v) if v.is_empty() => Ok(JsonValue::Null),
         Object::Tuple(v) if lossy => values_to_array(&mut v.iter(), active),

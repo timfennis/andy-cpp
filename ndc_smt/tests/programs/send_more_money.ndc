@@ -1,0 +1,16 @@
+// distinct, int_vars and mixed Int operands solve SEND + MORE = MONEY
+let letters = int_vars("l", 8);
+let [s, e, n, d, m, o, r, y] = letters;
+let constraints = [
+    distinct(letters),
+    s > 0,
+    m > 0,
+    1000 * s + 100 * e + 10 * n + d + 1000 * m + 100 * o + 10 * r + e
+        == 10000 * m + 1000 * o + 100 * n + 10 * e + y,
+];
+for l in letters {
+    constraints.push((l >= 0) & (l <= 9));
+}
+let model = solve(constraints).unwrap;
+print(letters.map(fn(l) => model[l]));
+// expect-output: [9,5,6,7,1,0,8,2]

@@ -1,0 +1,6 @@
+// a constraint isn't a Bool: an if can't branch on one
+let x = int_var("x");
+if x > 3 {
+    print(1);
+}
+// expect-error: found SymBool but expected Bool

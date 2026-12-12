@@ -1,0 +1,7 @@
+// minimize and maximize find the best model for an objective
+let x = int_var("x");
+let y = int_var("y");
+let low = minimize(x + 2 * y, [x >= 0, y >= 1, x + y >= 7]).unwrap;
+let high = maximize(x - y, [x <= 10, y >= -2]).unwrap;
+print(low[x], low[y], high[x], high[y]);
+// expect-output: 6 1 10 -2

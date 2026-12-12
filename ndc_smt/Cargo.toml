@@ -1,0 +1,13 @@
+[package]
+name = "ndc_smt"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+ndc_core.workspace = true
+ndc_vm.workspace = true
+num.workspace = true
+
+[dev-dependencies]
+ndc_interpreter.workspace = true
+ndc_stdlib.workspace = true

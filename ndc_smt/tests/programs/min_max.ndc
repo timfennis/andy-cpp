@@ -1,0 +1,15 @@
+// min and max of SymInt terms, two of them or a list, are terms too
+let x = int_var("x");
+let y = int_var("y");
+let z = int_var("z");
+let m = solve([
+    max(x, y) == 7,
+    min(x, 5) == 3,
+    x < y,
+    min([x, y, z]) == -2,
+    max([x, y, z]) == y,
+]).unwrap;
+print(m[x], m[y], m[z]);
+print(max(x, 0));
+// expect-output: 3 7 -2
+// expect-output: (ite (>= x 0) x 0)
