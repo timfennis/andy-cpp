@@ -1,0 +1,3 @@
+// `first` of an empty string says it has no first character.
+// expect-error: the string is empty, so it has no first character
+"".first;

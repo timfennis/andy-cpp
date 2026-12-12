@@ -1,0 +1,4 @@
+// `last` of an empty list says what was empty and points to `last?`.
+// expect-error: Use `last?` to get `None`
+let xs: [Int] = [];
+xs.last;

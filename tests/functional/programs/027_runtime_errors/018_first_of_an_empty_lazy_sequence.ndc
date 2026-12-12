@@ -1,0 +1,3 @@
+// `first` of a lazy sequence that turns out empty says so.
+// expect-error: the lazy sequence is empty, so it has no first element
+(1..10).lazy.filter(fn(x) => x > 20).first;
