@@ -4,7 +4,7 @@ use ndc_core::{FunctionRegistry, StaticType, TypeCtor};
 use ndc_vm::error::VmError;
 use ndc_vm::value::{AdvancedNumber, BinaryOperatorError};
 use ndc_vm::value::{NativeFunc, NumericMode, NumericRef, Object, Value};
-use ndc_vm::{NativeOp, NativeSpec, ValueIter};
+use ndc_vm::{NativeOp, NativeSpec, SignatureText, ValueIter};
 use num::complex::Complex64;
 use num::{BigInt, BigUint, Integer, ToPrimitive};
 use std::borrow::Cow;
@@ -99,7 +99,7 @@ fn declare(
 fn declare_signature(
     env: &mut FunctionRegistry<NativeSpec>,
     name: &'static str,
-    signature: impl AsRef<str> + 'static,
+    signature: impl SignatureText,
     documentation: &'static str,
     func: impl Fn(&[Value]) -> Result<Value, VmError> + 'static,
 ) {
@@ -117,7 +117,7 @@ fn declare_signature(
 fn declare_operator(
     env: &mut FunctionRegistry<NativeSpec>,
     name: &'static str,
-    signature: impl AsRef<str> + 'static,
+    signature: impl SignatureText,
     documentation: &'static str,
     operator: NativeOp,
 ) {
@@ -523,20 +523,21 @@ fn compare_operands(args: &[Value]) -> Result<Ordering, VmError> {
 /// length. Maps, deques, options, structs and functions have none, and
 /// neither do values of two different kinds. A list or tuple of what has no
 /// order still passes as one: that needs a constraint on the type parameter.
-fn orderable_parameters() -> Vec<String> {
-    let numbers = ["Int", "Float", "Number"];
-    let mut parameters = Vec::new();
-    for left in numbers {
-        for right in numbers {
-            parameters.push(format!("({left}, {right})"));
-        }
-    }
-    parameters.push("(String, String)".to_string());
-    parameters.push("(Bool, Bool)".to_string());
-    parameters.push("<T>([T], [T])".to_string());
-    parameters.push("<..A>((..A), (..A))".to_string());
-    parameters
-}
+const ORDERABLE_PARAMETERS: [&str; 13] = [
+    "(Int, Int)",
+    "(Int, Float)",
+    "(Int, Number)",
+    "(Float, Int)",
+    "(Float, Float)",
+    "(Float, Number)",
+    "(Number, Int)",
+    "(Number, Float)",
+    "(Number, Number)",
+    "(String, String)",
+    "(Bool, Bool)",
+    "<T>([T], [T])",
+    "<..A>((..A), (..A))",
+];
 
 fn register_comparisons(env: &mut FunctionRegistry<NativeSpec>) {
     for (name, operator, docs) in [
@@ -561,8 +562,9 @@ fn register_comparisons(env: &mut FunctionRegistry<NativeSpec>) {
             "Returns whether the left value is less than or equal to the right.",
         ),
     ] {
-        for parameters in orderable_parameters() {
-            declare_operator(env, name, format!("{parameters} -> Bool"), docs, operator);
+        for parameters in ORDERABLE_PARAMETERS {
+            let signature = move || format!("{parameters} -> Bool");
+            declare_operator(env, name, signature, docs, operator);
         }
     }
 
@@ -593,8 +595,9 @@ fn register_comparisons(env: &mut FunctionRegistry<NativeSpec>) {
             };
             Ok(Value::Int(if reverse { -result } else { result }))
         };
-        for parameters in orderable_parameters() {
-            declare_signature(env, name, format!("{parameters} -> Int"), docs, compare);
+        for parameters in ORDERABLE_PARAMETERS {
+            let signature = move || format!("{parameters} -> Int");
+            declare_signature(env, name, signature, docs, compare);
         }
     }
 }
@@ -1110,7 +1113,7 @@ fn register_conversions(env: &mut FunctionRegistry<NativeSpec>) {
         declare_signature(
             env,
             "int",
-            format!("({from}) -> Int"),
+            move || format!("({from}) -> Int"),
             "Converts a value to a checked i64 Int.",
             |args| {
                 let [first] = exactly(args);
@@ -1120,7 +1123,7 @@ fn register_conversions(env: &mut FunctionRegistry<NativeSpec>) {
         declare_signature(
             env,
             "float",
-            format!("({from}) -> Float"),
+            move || format!("({from}) -> Float"),
             "Converts a value to a Float.",
             |args| {
                 let [first] = exactly(args);
