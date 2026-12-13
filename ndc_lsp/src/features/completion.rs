@@ -145,6 +145,39 @@ pub fn complete(
     })
 }
 
+/// How relevant an item is, by what kind of name it is, most relevant first.
+/// Clients rank items by how well the typed text matches them and then by
+/// their sortText, which starts with this: of the names that match as well,
+/// the program's own come before the many built-ins, and keywords last.
+#[derive(Debug, Clone, Copy)]
+enum Relevance {
+    /// A local variable in scope.
+    Local,
+    /// After a dot, a field of the receiver. Locals and keywords aren't
+    /// offered there, so it ranks with them.
+    Field,
+    /// A function or struct the program declares, even where it shares an
+    /// item with a built-in of the same name and number of parameters.
+    Declared,
+    /// A function of the standard library.
+    Builtin,
+    Keyword,
+}
+
+impl Relevance {
+    /// The sortText of an item of this relevance, which `tie_break` orders
+    /// among the others of it.
+    fn sort_text(self, tie_break: &str) -> String {
+        let rank = match self {
+            Self::Local | Self::Field => '0',
+            Self::Declared => '1',
+            Self::Builtin => '2',
+            Self::Keyword => '3',
+        };
+        format!("{rank}{tie_break}")
+    }
+}
+
 /// One completion item per function name and arity. Overloads that differ only
 /// in parameter types fold together: `randf(Int, Int)`, `randf(Int, Float)`, …,
 /// `randf(Number, Number)` become a single `randf(Int | Float | Number, Int | Float | Number)`,
@@ -153,6 +186,8 @@ struct OverloadGroup<'a> {
     name: &'a str,
     /// A struct field, completed as `p.x` rather than a call.
     is_field: bool,
+    /// Whether the program declares one of the overloads.
+    declared: bool,
     /// Distinct candidate types per parameter position. `None` when the
     /// overloads don't declare their parameters.
     parameters: Option<Vec<Vec<&'a StaticType>>>,
@@ -182,9 +217,14 @@ impl OverloadGroup<'_> {
 
         // Same-name items otherwise sort in whatever order the client picks;
         // sorting by arity keeps `randf()` above `randf(min, max)`.
-        let sort_text = match &self.parameters {
+        let tie_break = match &self.parameters {
             Some(positions) => format!("{}{:02}", self.name, positions.len()),
             None => format!("{}~~", self.name),
+        };
+        let relevance = if self.declared {
+            Relevance::Declared
+        } else {
+            Relevance::Builtin
         };
 
         let return_detail = merged_type_display(&self.return_types);
@@ -199,7 +239,7 @@ impl OverloadGroup<'_> {
                 description: Some(return_detail),
             }),
             kind: Some(CompletionItemKind::FUNCTION),
-            sort_text: Some(sort_text),
+            sort_text: Some(relevance.sort_text(&tie_break)),
             documentation: self.documentation.map(|d| {
                 Documentation::MarkupContent(MarkupContent {
                     kind: MarkupKind::Markdown,
@@ -224,7 +264,7 @@ impl OverloadGroup<'_> {
             }),
             kind: Some(CompletionItemKind::FIELD),
             // Above the functions that take the struct, which are many.
-            sort_text: Some(format!("!{}", self.name)),
+            sort_text: Some(Relevance::Field.sort_text(self.name)),
             ..Default::default()
         }
     }
@@ -290,6 +330,7 @@ fn group_overloads<'a>(
             groups.push(OverloadGroup {
                 name: &fun.name,
                 is_field: fun.is_field,
+                declared: false,
                 parameters: parameters
                     .as_ref()
                     .map(|params| vec![Vec::new(); params.len()]),
@@ -299,6 +340,7 @@ fn group_overloads<'a>(
             groups.len() - 1
         });
         let group = &mut groups[slot];
+        group.declared |= fun.declaration.is_some();
         if let (Some(positions), Some(params)) = (&mut group.parameters, parameters) {
             for (candidates, param) in positions.iter_mut().zip(params) {
                 if !candidates.contains(&param) {
@@ -344,6 +386,7 @@ fn keyword_completions() -> impl Iterator<Item = CompletionItem> {
     KEYWORDS.iter().map(|kw| CompletionItem {
         label: String::from(*kw),
         kind: Some(CompletionItemKind::KEYWORD),
+        sort_text: Some(Relevance::Keyword.sort_text(kw)),
         ..Default::default()
     })
 }
@@ -385,6 +428,7 @@ fn local_completions(state: &DocumentState, position: Position) -> Vec<Completio
     names
         .into_iter()
         .map(|(name, typ)| CompletionItem {
+            sort_text: Some(Relevance::Local.sort_text(&name)),
             label: name,
             label_details: typ.as_ref().map(|t| CompletionItemLabelDetails {
                 detail: None,
@@ -739,6 +783,48 @@ mod tests {
         assert!(list(complete(Some(&unanalysed), Position::new(1, 1), &functions)).1);
     }
 
+    fn sort_text<'a>(items: &'a [CompletionItem], label: &str) -> Vec<&'a str> {
+        items
+            .iter()
+            .filter(|item| item.label == label)
+            .map(|item| {
+                item.sort_text
+                    .as_deref()
+                    .expect("every item has a sortText")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_programs_names_sort_before_built_ins_and_keywords() {
+        let source =
+            "fn product_of(xs: [Int]) { xs[0] }\nfn len(s: String) { 0 }\nlet total = 0;\n";
+        let items = complete_at_end(&analysed(source), &functions());
+        assert_eq!(sort_text(&items, "total"), ["0total"]);
+        assert_eq!(sort_text(&items, "product_of"), ["1product_of01"]);
+        // Declaring a function that folds into a built-in's item makes the
+        // item the program's.
+        assert_eq!(sort_text(&items, "len"), ["1len01"]);
+        assert_eq!(sort_text(&items, "print"), ["2print~~"]);
+        assert_eq!(sort_text(&items, "while"), ["3while"]);
+
+        // Compared as strings, which is how clients compare them.
+        assert!(["0total", "1product_of01", "2abs01", "2print~~", "3and"].is_sorted());
+    }
+
+    #[test]
+    fn overloads_of_one_name_sort_by_arity() {
+        let (float, int) = (StaticType::float, StaticType::int);
+        let overloads = vec![
+            native("randf", &[int(), int()], float()),
+            native("randf", &[], float()),
+        ];
+        let items = complete_at_end(&DocumentState::from_source(String::new()), &overloads);
+        let mut texts = sort_text(&items, "randf");
+        texts.sort_unstable();
+        assert_eq!(texts, ["2randf00", "2randf02"]);
+    }
+
     mod declared {
         use crate::fixture::{completions, item};
         use ls_types::CompletionItemKind;
@@ -773,6 +859,9 @@ mod tests {
             assert_eq!(x.kind, Some(CompletionItemKind::FIELD));
             assert_eq!(x.detail.as_deref(), Some("x: Int"));
             assert!(item(&items, "label").is_some());
+            // Above the functions that take a Point, the program's and the
+            // built-ins.
+            assert_eq!(x.sort_text.as_deref(), Some("0x"));
 
             // Another struct's fields, or a list's, aren't offered.
             let source = format!("{source}let xs = [1];\n");
