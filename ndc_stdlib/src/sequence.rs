@@ -1178,36 +1178,42 @@ pub mod extra {
         // length of tuple reversed, up to twelve, gets its own overload, as
         // each length zipped does below.
         for length in 2..=LONGEST {
-            let names = names(length);
-            let backwards = names.iter().rev().copied().collect::<Vec<_>>();
-            env.declare_global_fn(NativeSpec::with_signature(
-                "reversed",
-                "Returns a tuple of the elements of a tuple in reverse order: `(1, \"a\").reversed` gives `(\"a\", 1)`.",
+            let signature = move || {
+                let names = names(length);
+                let backwards = names.iter().rev().copied().collect::<Vec<_>>();
                 format!(
                     "<{}>(({})) -> ({})",
                     names.join(", "),
                     names.join(", "),
                     backwards.join(", ")
-                ),
+                )
+            };
+            env.declare_global_fn(NativeSpec::with_signature(
+                "reversed",
+                "Returns a tuple of the elements of a tuple in reverse order: `(1, \"a\").reversed` gives `(\"a\", 1)`.",
+                signature,
                 move || NativeFunc::Simple(Box::new(reverse)),
             ));
         }
         // Two or more sequences zip into tuples of their elements.
         for length in 2..=LONGEST {
-            let names = names(length);
-            let sequences = names
-                .iter()
-                .map(|name| format!("Iterable<{name}>"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            env.declare_global_fn(NativeSpec::with_signature(
-                "zip",
-                ZIP_DOCUMENTATION,
+            let signature = move || {
+                let names = names(length);
+                let sequences = names
+                    .iter()
+                    .map(|name| format!("Iterable<{name}>"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 format!(
                     "<{}>({sequences}) -> [({})]",
                     names.join(", "),
                     names.join(", ")
-                ),
+                )
+            };
+            env.declare_global_fn(NativeSpec::with_signature(
+                "zip",
+                ZIP_DOCUMENTATION,
+                signature,
                 move || NativeFunc::Simple(Box::new(zip)),
             ));
         }

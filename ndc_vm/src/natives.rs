@@ -75,7 +75,7 @@ impl NativeSpec {
     pub fn operator_with_signature(
         name: &'static str,
         documentation: impl Into<Cow<'static, str>>,
-        signature: impl AsRef<str> + 'static,
+        signature: impl SignatureText,
         op: NativeOp,
     ) -> Self {
         Self::operator(name, documentation, parse_signature(name, signature), op)
@@ -86,10 +86,38 @@ impl NativeSpec {
     pub fn with_signature(
         name: &'static str,
         documentation: impl Into<Cow<'static, str>>,
-        signature: impl AsRef<str> + 'static,
+        signature: impl SignatureText,
         func: impl FnOnce() -> NativeFunc + 'static,
     ) -> Self {
         Self::new(name, documentation, parse_signature(name, signature), func)
+    }
+}
+
+/// The text of a native's signature, such as `<T>([T], T) -> T`, which is
+/// read the first time the native's type is asked for. A closure that makes
+/// the text is one too, for a signature put together in a loop: `move ||
+/// format!("({from}) -> Int")` puts nothing together for a native no program
+/// uses.
+pub trait SignatureText: 'static {
+    /// The text, made now if it's made by a closure.
+    fn text(self) -> Cow<'static, str>;
+}
+
+impl SignatureText for &'static str {
+    fn text(self) -> Cow<'static, str> {
+        Cow::Borrowed(self)
+    }
+}
+
+impl SignatureText for String {
+    fn text(self) -> Cow<'static, str> {
+        Cow::Owned(self)
+    }
+}
+
+impl<F: FnOnce() -> String + 'static> SignatureText for F {
+    fn text(self) -> Cow<'static, str> {
+        Cow::Owned(self())
     }
 }
 
@@ -97,10 +125,10 @@ impl NativeSpec {
 /// it's first asked for.
 fn parse_signature(
     name: &'static str,
-    signature: impl AsRef<str> + 'static,
+    signature: impl SignatureText,
 ) -> impl FnOnce() -> StaticType {
     move || {
-        StaticType::signature(signature.as_ref())
+        StaticType::signature(&signature.text())
             .unwrap_or_else(|error| panic!("internal error: invalid signature of {name}: {error}"))
     }
 }

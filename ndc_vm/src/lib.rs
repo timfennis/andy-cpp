@@ -19,7 +19,7 @@ mod vm;
 
 pub use io::{InputSource, OutputSink};
 pub use native_op::{AGGREGATES_OF_ANY_SIZE, NativeOp, integer_overflow};
-pub use natives::{NativeSpec, Natives};
+pub use natives::{NativeSpec, Natives, SignatureText};
 pub use vm::*;
 
 pub use compiler::CompileError;

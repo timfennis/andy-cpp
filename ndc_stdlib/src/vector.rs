@@ -13,9 +13,9 @@
 use crate::exactly;
 use crate::math::{BinaryOperation, absolute, same_mode_binary};
 use ndc_core::FunctionRegistry;
-use ndc_vm::NativeSpec;
 use ndc_vm::error::VmError;
 use ndc_vm::value::{NativeFunc, NumericMode, NumericRef, Object, Value};
+use ndc_vm::{NativeSpec, SignatureText};
 use std::ops::Neg;
 
 /// The longest tuple `dot` and `manhattan` take, as for the other natives
@@ -24,45 +24,56 @@ const LONGEST: usize = 12;
 
 pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
     for mode in NumericMode::ALL {
-        let number = mode.static_type().to_string();
-        let pair = tuple_type(&number, 2);
-
         declare(
             env,
             "rot90",
             "Rotates a 2D vector a quarter turn, as multiplying `a + bi` by `i` does: `(a, b)` gives `(-b, a)`. In `(row, column)` coordinates, `rot90((0, 1))` turns right into up, `(-1, 0)`.",
-            format!("({pair}) -> {pair}"),
+            move || {
+                let pair = tuple_type(mode, 2);
+                format!("({pair}) -> {pair}")
+            },
             move |args| rotate(args, mode, true),
         );
         declare(
             env,
             "rot270",
             "Rotates a 2D vector three quarter turns, the other way from `rot90`, as multiplying `a + bi` by `-i` does: `(a, b)` gives `(b, -a)`.",
-            format!("({pair}) -> {pair}"),
+            move || {
+                let pair = tuple_type(mode, 2);
+                format!("({pair}) -> {pair}")
+            },
             move |args| rotate(args, mode, false),
         );
         declare(
             env,
             "cross",
             "Returns the 2D cross product `a0 * b1 - a1 * b0` of two vectors. Its sign says which way the second turns from the first, the same way as `rot90` turns: positive towards where `rot90` of the first points, negative away from it, and zero when they're parallel. Its size is the area of the parallelogram the two span.",
-            format!("({pair}, {pair}) -> {number}"),
+            move || {
+                let pair = tuple_type(mode, 2);
+                format!("({pair}, {pair}) -> {}", mode.static_type())
+            },
             move |args| cross(args, mode),
         );
 
         for length in 2..=LONGEST {
-            let vector = tuple_type(&number, length);
             declare(
                 env,
                 "dot",
                 "Returns the dot product of two vectors of the same length, the sum of the products of their elements: `dot((1, 2), (3, 4))` is `1 * 3 + 2 * 4`. It's zero when the vectors are at right angles, positive when they point the same way and negative when they point apart.",
-                format!("({vector}, {vector}) -> {number}"),
+                move || {
+                    let vector = tuple_type(mode, length);
+                    format!("({vector}, {vector}) -> {}", mode.static_type())
+                },
                 move |args| dot(args, mode),
             );
             declare(
                 env,
                 "manhattan",
                 "Returns the Manhattan distance between two points of the same length, the sum of the absolute differences of their elements: the steps between them on a grid without diagonal moves.",
-                format!("({vector}, {vector}) -> {number}"),
+                move || {
+                    let vector = tuple_type(mode, length);
+                    format!("({vector}, {vector}) -> {}", mode.static_type())
+                },
                 move |args| manhattan(args, mode),
             );
         }
@@ -73,7 +84,7 @@ fn declare(
     env: &mut FunctionRegistry<NativeSpec>,
     name: &'static str,
     documentation: &'static str,
-    signature: String,
+    signature: impl SignatureText,
     func: impl Fn(&[Value]) -> Result<Value, VmError> + 'static,
 ) {
     env.declare_global_fn(NativeSpec::with_signature(
@@ -84,8 +95,9 @@ fn declare(
     ));
 }
 
-/// The type of a tuple of `length` elements of `element`: `(Int, Int)`.
-fn tuple_type(element: &str, length: usize) -> String {
+/// The type of a tuple of `length` numbers of `mode`: `(Int, Int)`.
+fn tuple_type(mode: NumericMode, length: usize) -> String {
+    let element = mode.static_type().to_string();
     format!("({})", vec![element; length].join(", "))
 }
 
