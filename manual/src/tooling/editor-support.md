@@ -85,6 +85,11 @@ The script supports Linux, the BSDs, and macOS. It installs the parser and queri
 under `${XDG_CONFIG_HOME:-$HOME/.config}/nvim`. Set `CC` to select a different C
 compiler.
 
+The queries include text objects for
+[nvim-treesitter-textobjects](https://github.com/nvim-treesitter/nvim-treesitter-textobjects):
+with it installed, its mappings select functions, structs and parameters in
+`.ndc` files too.
+
 Add the following to `init.lua`:
 
 ```lua
@@ -167,6 +172,36 @@ The files are installed under
 `${XDG_CONFIG_HOME:-$HOME/.config}/helix/runtime`. Check the setup with
 `hx --health andy-cpp` (or `helix --health andy-cpp` on systems where the binary
 uses that name).
+
+## floe
+
+floe loads Tree-sitter grammars and queries from its configuration directory.
+From a checkout of the Andy C++ repository, install the parser and queries
+without Node.js or npm:
+
+```bash
+cd ext/tree-sitter-andy-cpp
+./install.sh floe
+```
+
+The files are installed under `${XDG_CONFIG_HOME:-$HOME/.config}/floe`. Then
+give the language its files and its language server in
+`~/.config/floe/config.toml`:
+
+```toml
+[languages.andy-cpp]
+extensions = ["ndc"]
+servers = ["ndc"]
+
+[language_servers.ndc]
+command = "ndc"
+args = ["lsp", "--stdio"]
+```
+
+`fl --list-languages` shows whether floe found the grammar. Besides
+highlighting, the queries give floe the scopes it pins at the top of the window
+and text objects: in its Vim engine `daf` deletes a function, `cia` changes a
+parameter and `dic` empties a struct.
 
 ## Other editors
 

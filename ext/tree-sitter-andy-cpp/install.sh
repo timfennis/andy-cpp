@@ -3,7 +3,7 @@
 set -eu
 
 usage() {
-    echo "Usage: $0 <neovim|helix>" >&2
+    echo "Usage: $0 <neovim|helix|floe>" >&2
 }
 
 editor=${1:-}
@@ -11,7 +11,7 @@ case "$editor" in
     neovim|nvim)
         editor=neovim
         ;;
-    helix)
+    helix|floe)
         ;;
     -h|--help)
         usage
@@ -55,6 +55,11 @@ case "$editor" in
     helix)
         parser_dir=$config_home/helix/runtime/grammars
         query_dir=$config_home/helix/runtime/queries/andy-cpp
+        parser_name=andy-cpp.so
+        ;;
+    floe)
+        parser_dir=$config_home/floe/grammars
+        query_dir=$config_home/floe/queries/andy-cpp
         parser_name=andy-cpp.so
         ;;
 esac
