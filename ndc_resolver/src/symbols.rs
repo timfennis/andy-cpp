@@ -1,5 +1,5 @@
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash, Debug)]
-pub struct SymbolId(usize);
+pub struct SymbolId(pub(crate) usize);
 
 use std::rc::Rc;
 
@@ -16,7 +16,7 @@ pub struct SymbolTable {
 }
 
 impl SymbolTable {
-    pub fn declare(&mut self, name: String, kind: BindingKind) -> SymbolId {
+    pub fn declare(&mut self, name: impl Into<Rc<str>>, kind: BindingKind) -> SymbolId {
         self.symbols.push(Symbol {
             name: name.into(),
             kind,
