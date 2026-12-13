@@ -1,6 +1,6 @@
 use ls_types::{
-    CompletionItem, CompletionItemKind, CompletionItemLabelDetails, CompletionResponse,
-    Documentation, MarkupContent, MarkupKind, Position,
+    CompletionItem, CompletionItemKind, CompletionItemLabelDetails, CompletionList,
+    CompletionResponse, Documentation, MarkupContent, MarkupKind, Position,
 };
 use ndc_analysis::Analysis;
 use ndc_core::collections::HashMap;
@@ -107,6 +107,12 @@ impl FunctionInfo {
 }
 
 /// Build completion response for the given cursor position and document state.
+///
+/// While the text has changed since its last analysis, the program's names
+/// come from that analysis, with the cursor mapped to where it was in the
+/// analysed text. Names declared or renamed in what changed are missing or
+/// out of date then, so the list is marked incomplete: the client asks again
+/// as the word grows, and gets them once the analysis has caught up.
 pub fn complete(
     state: Option<&DocumentState>,
     position: Position,
@@ -124,25 +130,52 @@ pub fn complete(
     // name and number of parameters folds into the same item.
     let declared = state.map_or_else(Vec::new, |state| declared_functions(state, position));
     let groups = group_overloads(declared.iter().chain(functions), receiver_type.as_ref());
-    let function_items = groups.iter().map(|group| group.render(is_dot));
+    let mut items: Vec<CompletionItem> = groups.iter().map(|group| group.render(is_dot)).collect();
 
-    if is_dot {
-        return CompletionResponse::Array(function_items.collect());
-    }
-
-    // General (non-dot) completion: functions + in-scope locals + keywords.
-    let mut items: Vec<CompletionItem> = function_items.collect();
-    if let Some(state) = state {
-        // Locals come from walking the AST's declaration spans, so they are only
-        // trustworthy when the AST matches the current source. Mid-edit (last
-        // parse failed) the spans are stale, so skip them — the resilient
-        // dot-completion caches above are unaffected.
-        if state.analysis_matches_source {
+    if !is_dot {
+        // General (non-dot) completion: functions + in-scope locals + keywords.
+        if let Some(state) = state {
             items.extend(local_completions(state, position));
         }
+        items.extend(keyword_completions());
     }
-    items.extend(keyword_completions());
-    CompletionResponse::Array(items)
+    CompletionResponse::List(CompletionList {
+        is_incomplete: state.is_some_and(|state| !state.analysis_matches_source),
+        items,
+    })
+}
+
+/// How relevant an item is, by what kind of name it is, most relevant first.
+/// Clients rank items by how well the typed text matches them and then by
+/// their sortText, which starts with this: of the names that match as well,
+/// the program's own come before the many built-ins, and keywords last.
+#[derive(Debug, Clone, Copy)]
+enum Relevance {
+    /// A local variable in scope.
+    Local,
+    /// After a dot, a field of the receiver. Locals and keywords aren't
+    /// offered there, so it ranks with them.
+    Field,
+    /// A function or struct the program declares, even where it shares an
+    /// item with a built-in of the same name and number of parameters.
+    Declared,
+    /// A function of the standard library.
+    Builtin,
+    Keyword,
+}
+
+impl Relevance {
+    /// The sortText of an item of this relevance, which `tie_break` orders
+    /// among the others of it.
+    fn sort_text(self, tie_break: &str) -> String {
+        let rank = match self {
+            Self::Local | Self::Field => '0',
+            Self::Declared => '1',
+            Self::Builtin => '2',
+            Self::Keyword => '3',
+        };
+        format!("{rank}{tie_break}")
+    }
 }
 
 /// One completion item per function name and arity. Overloads that differ only
@@ -153,6 +186,8 @@ struct OverloadGroup<'a> {
     name: &'a str,
     /// A struct field, completed as `p.x` rather than a call.
     is_field: bool,
+    /// Whether the program declares one of the overloads.
+    declared: bool,
     /// Distinct candidate types per parameter position. `None` when the
     /// overloads don't declare their parameters.
     parameters: Option<Vec<Vec<&'a StaticType>>>,
@@ -182,9 +217,14 @@ impl OverloadGroup<'_> {
 
         // Same-name items otherwise sort in whatever order the client picks;
         // sorting by arity keeps `randf()` above `randf(min, max)`.
-        let sort_text = match &self.parameters {
+        let tie_break = match &self.parameters {
             Some(positions) => format!("{}{:02}", self.name, positions.len()),
             None => format!("{}~~", self.name),
+        };
+        let relevance = if self.declared {
+            Relevance::Declared
+        } else {
+            Relevance::Builtin
         };
 
         let return_detail = merged_type_display(&self.return_types);
@@ -199,7 +239,7 @@ impl OverloadGroup<'_> {
                 description: Some(return_detail),
             }),
             kind: Some(CompletionItemKind::FUNCTION),
-            sort_text: Some(sort_text),
+            sort_text: Some(relevance.sort_text(&tie_break)),
             documentation: self.documentation.map(|d| {
                 Documentation::MarkupContent(MarkupContent {
                     kind: MarkupKind::Markdown,
@@ -224,7 +264,7 @@ impl OverloadGroup<'_> {
             }),
             kind: Some(CompletionItemKind::FIELD),
             // Above the functions that take the struct, which are many.
-            sort_text: Some(format!("!{}", self.name)),
+            sort_text: Some(Relevance::Field.sort_text(self.name)),
             ..Default::default()
         }
     }
@@ -290,6 +330,7 @@ fn group_overloads<'a>(
             groups.push(OverloadGroup {
                 name: &fun.name,
                 is_field: fun.is_field,
+                declared: false,
                 parameters: parameters
                     .as_ref()
                     .map(|params| vec![Vec::new(); params.len()]),
@@ -299,6 +340,7 @@ fn group_overloads<'a>(
             groups.len() - 1
         });
         let group = &mut groups[slot];
+        group.declared |= fun.declaration.is_some();
         if let (Some(positions), Some(params)) = (&mut group.parameters, parameters) {
             for (candidates, param) in positions.iter_mut().zip(params) {
                 if !candidates.contains(&param) {
@@ -344,6 +386,7 @@ fn keyword_completions() -> impl Iterator<Item = CompletionItem> {
     KEYWORDS.iter().map(|kw| CompletionItem {
         label: String::from(*kw),
         kind: Some(CompletionItemKind::KEYWORD),
+        sort_text: Some(Relevance::Keyword.sort_text(kw)),
         ..Default::default()
     })
 }
@@ -351,6 +394,16 @@ fn keyword_completions() -> impl Iterator<Item = CompletionItem> {
 /// Collect in-scope local variables from the last successfully analysed AST.
 /// Uses lexical-scope visibility (enclosing scope + declared-before-use), so a
 /// local declared in one function is not offered inside another.
+///
+/// The declarations' spans are offsets into the analysed text, which is an
+/// older text than the current one while the user is mid-edit, so the cursor
+/// is first mapped to where it was in that text, as [`declared_functions`]
+/// does. Outside what changed that's the same place, and from inside it it's
+/// where the change starts: typing `t` at the end of `{ let total = 0; }` is
+/// typing just before the brace, in the same block. Only after changes in two
+/// places, which count as one change spanning both, can the start be in
+/// other scopes than the cursor; the list is incomplete then (see
+/// [`complete`]) and comes right once the text is analysed again.
 fn local_completions(state: &DocumentState, position: Position) -> Vec<CompletionItem> {
     let Some(offset) = state.line_index.offset(&state.source, position) else {
         return Vec::new();
@@ -358,7 +411,8 @@ fn local_completions(state: &DocumentState, position: Position) -> Vec<Completio
     let Some(source_id) = state.ast.first().map(|e| e.span.source_id()) else {
         return Vec::new();
     };
-    let scope = file_scope(source_id, state.source.len());
+    let offset = state.analysed_offset(offset);
+    let scope = file_scope(source_id, state.analysed_len());
 
     let mut names: HashMap<String, Option<StaticType>> = HashMap::default();
     for decl in collect_declarations(&state.ast, scope) {
@@ -374,6 +428,7 @@ fn local_completions(state: &DocumentState, position: Position) -> Vec<Completio
     names
         .into_iter()
         .map(|(name, typ)| CompletionItem {
+            sort_text: Some(Relevance::Local.sort_text(&name)),
             label: name,
             label_details: typ.as_ref().map(|t| CompletionItemLabelDetails {
                 detail: None,
@@ -447,7 +502,6 @@ fn identifier_before_dot(text: &str, offset: usize) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::util::LineIndex;
 
     fn functions() -> Vec<FunctionInfo> {
         let mut interpreter = Interpreter::capturing();
@@ -460,23 +514,27 @@ mod tests {
         DocumentState::analysed(source)
     }
 
-    /// The state after the user typed `typed` at the end of `source`: the
-    /// source is updated but the analysis is still that of `source`.
+    /// The state after the user typed `typed` at the end of `source`, before
+    /// the server analysed it: the source is updated but the analysis is
+    /// still that of `source`.
     fn edited(source: &str, typed: &str) -> DocumentState {
         let mut state = analysed(source);
-        state.source = format!("{source}{typed}");
-        state.line_index = LineIndex::new(&state.source);
-        state.analysis_matches_source = false;
+        state.set_source(&format!("{source}{typed}"));
         state
+    }
+
+    /// The items of a completion response, and whether it's incomplete.
+    fn list(response: CompletionResponse) -> (Vec<CompletionItem>, bool) {
+        match response {
+            CompletionResponse::Array(items) => (items, false),
+            CompletionResponse::List(list) => (list.items, list.is_incomplete),
+        }
     }
 
     /// Complete at the end of the document.
     fn complete_at_end(state: &DocumentState, functions: &[FunctionInfo]) -> Vec<CompletionItem> {
         let end = state.line_index.position(&state.source, state.source.len());
-        let CompletionResponse::Array(items) = complete(Some(state), end, functions) else {
-            panic!("expected Array response");
-        };
-        items
+        list(complete(Some(state), end, functions)).0
     }
 
     fn has_label(items: &[CompletionItem], label: &str) -> bool {
@@ -680,10 +738,7 @@ mod tests {
         let state = analysed("fn a() { let foo = 1; }\nfn b() {\n\n}\n");
 
         // The blank line 2 is inside b's body.
-        let response = complete(Some(&state), Position::new(2, 0), &functions());
-        let CompletionResponse::Array(items) = response else {
-            panic!("expected Array response");
-        };
+        let (items, _) = list(complete(Some(&state), Position::new(2, 0), &functions()));
 
         assert!(
             !has_label(&items, "foo"),
@@ -692,19 +747,82 @@ mod tests {
     }
 
     #[test]
-    fn stale_analysis_suppresses_locals_but_keeps_keywords() {
-        // Simulate a mid-edit buffer whose last parse failed: the AST is stale.
-        let state = edited("let greeting = \"hi\";\n", "");
+    fn locals_are_offered_before_the_server_has_analysed_what_was_typed() {
+        // An editor asks right after each keystroke, before the analysis of
+        // the new text: the locals come from the analysis of the text before.
+        let state = edited("let prices = [1, 2, 3];\nlet total = 0;\n", "t");
+        assert!(!state.analysis_matches_source);
 
         let items = complete_at_end(&state, &functions());
-        assert!(
-            !has_label(&items, "greeting"),
-            "stale AST must not contribute local suggestions"
-        );
+        for local in ["total", "prices"] {
+            assert!(
+                items
+                    .iter()
+                    .any(|i| i.label == local && i.kind == Some(CompletionItemKind::VARIABLE)),
+                "`{local}` should be offered mid-edit"
+            );
+        }
         assert!(
             has_label(&items, "fn"),
             "keywords should still be offered while mid-edit"
         );
+    }
+
+    #[test]
+    fn a_list_from_an_earlier_texts_analysis_is_incomplete() {
+        // The client asks again as the word grows, and gets what the newer
+        // analysis knows once it's there.
+        let functions = functions();
+        let end = Position::new(2, 1);
+        let stale = edited("let x = 1;\nlet total = 0;\n", "t");
+        assert!(list(complete(Some(&stale), end, &functions)).1);
+        let current = analysed("let x = 1;\nlet total = 0;\nt");
+        assert!(!list(complete(Some(&current), end, &functions)).1);
+        // Before the first analysis there's nothing to offer locals from.
+        let unanalysed = DocumentState::from_source("let total = 0;\nt".to_string());
+        assert!(list(complete(Some(&unanalysed), Position::new(1, 1), &functions)).1);
+    }
+
+    fn sort_text<'a>(items: &'a [CompletionItem], label: &str) -> Vec<&'a str> {
+        items
+            .iter()
+            .filter(|item| item.label == label)
+            .map(|item| {
+                item.sort_text
+                    .as_deref()
+                    .expect("every item has a sortText")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_programs_names_sort_before_built_ins_and_keywords() {
+        let source =
+            "fn product_of(xs: [Int]) { xs[0] }\nfn len(s: String) { 0 }\nlet total = 0;\n";
+        let items = complete_at_end(&analysed(source), &functions());
+        assert_eq!(sort_text(&items, "total"), ["0total"]);
+        assert_eq!(sort_text(&items, "product_of"), ["1product_of01"]);
+        // Declaring a function that folds into a built-in's item makes the
+        // item the program's.
+        assert_eq!(sort_text(&items, "len"), ["1len01"]);
+        assert_eq!(sort_text(&items, "print"), ["2print~~"]);
+        assert_eq!(sort_text(&items, "while"), ["3while"]);
+
+        // Compared as strings, which is how clients compare them.
+        assert!(["0total", "1product_of01", "2abs01", "2print~~", "3and"].is_sorted());
+    }
+
+    #[test]
+    fn overloads_of_one_name_sort_by_arity() {
+        let (float, int) = (StaticType::float, StaticType::int);
+        let overloads = vec![
+            native("randf", &[int(), int()], float()),
+            native("randf", &[], float()),
+        ];
+        let items = complete_at_end(&DocumentState::from_source(String::new()), &overloads);
+        let mut texts = sort_text(&items, "randf");
+        texts.sort_unstable();
+        assert_eq!(texts, ["2randf00", "2randf02"]);
     }
 
     mod declared {
@@ -741,6 +859,9 @@ mod tests {
             assert_eq!(x.kind, Some(CompletionItemKind::FIELD));
             assert_eq!(x.detail.as_deref(), Some("x: Int"));
             assert!(item(&items, "label").is_some());
+            // Above the functions that take a Point, the program's and the
+            // built-ins.
+            assert_eq!(x.sort_text.as_deref(), Some("0x"));
 
             // Another struct's fields, or a list's, aren't offered.
             let source = format!("{source}let xs = [1];\n");
@@ -787,6 +908,25 @@ mod tests {
             let before = "fn main() {\n  fn double(x: Int) { x * 2 }\n  let n = 5;\n}\n";
             let after = "fn main() {\n  fn double(x: Int) { x * 2 }\n  let n = 5;\n  n.$0}\n";
             assert!(item(&completions(&[before, after]), "double").is_some());
+        }
+
+        #[test]
+        fn a_block_being_typed_in_offers_its_locals_and_not_later_ones() {
+            let before = "fn f() {\n  let inner = 1;\n  \n}\nlet later = 2;\n";
+            // The unclosed parenthesis doesn't parse, and what was typed
+            // put the cursor past where the block ended in the text before.
+            let after = "fn f() {\n  let inner = 1;\n  let y = (i$0\n}\nlet later = 2;\n";
+            let items = completions(&[before, after]);
+            let inner = item(&items, "inner").expect("`inner` in its block");
+            assert_eq!(inner.kind, Some(CompletionItemKind::VARIABLE));
+            assert!(item(&items, "later").is_none());
+        }
+
+        #[test]
+        fn a_local_of_another_function_is_not_offered_mid_edit() {
+            let before = "fn a() { let foo = 1; }\nfn b() {\n  \n}\n";
+            let after = "fn a() { let foo = 1; }\nfn b() {\n  let y = (f$0\n}\n";
+            assert!(item(&completions(&[before, after]), "foo").is_none());
         }
 
         #[test]
