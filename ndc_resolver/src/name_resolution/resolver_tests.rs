@@ -1343,12 +1343,12 @@ fn natives_record_their_registry_slot() {
         panic!("expected both `len` overloads");
     };
     let plus = builtin(&resolver, "+");
-    assert_eq!(resolver.native_slots[&oldest_len], 0);
-    assert_eq!(resolver.native_slots[&plus], 1);
-    assert_eq!(resolver.native_slots[&newest_len], 2);
+    assert_eq!(resolver.native_slot(oldest_len), Some(0));
+    assert_eq!(resolver.native_slot(plus), Some(1));
+    assert_eq!(resolver.native_slot(newest_len), Some(2));
     // Program symbols aren't natives.
     let [x] = declared(&resolver);
-    assert!(!resolver.native_slots.contains_key(&x));
+    assert_eq!(resolver.native_slot(x), None);
 }
 
 #[test]

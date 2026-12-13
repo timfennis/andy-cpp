@@ -88,14 +88,15 @@ pub struct NameResolver {
     /// The type each type parameter a function declares binds, keyed by the
     /// type parameter's node. In `fn f<T>(x: T)`, the `T` node.
     type_parameters: HashMap<NodeId, SymbolId>,
-    /// Each native's position in the function registry, which is also its
-    /// global slot in the VM. With `new(["len", "+"])`, `len` is 0 and `+` is 1.
-    native_slots: HashMap<SymbolId, usize>,
+    /// How many natives there are. They're declared first, in registry
+    /// order, so native `i`, in global slot `i`, is symbol `i`: with
+    /// `new(["len", "+"])`, `len` is 0 and `+` is 1.
+    native_count: usize,
     /// The symbols of the built-in types, in the order their names were
     /// given: with `new([], ["Int", "Option"])`, `Int`'s and then `Option`'s.
     builtin_types: Vec<SymbolId>,
     /// The natives the compiler writes as bytecode where they're used, as
-    /// `cast`. Each still has its registry position in [`Self::native_slots`].
+    /// `cast`. Each is still a native, with the slot its symbol gives it.
     intrinsics: HashMap<SymbolId, Intrinsic>,
     /// Every error found, from names nothing declares, which resolution
     /// carries on past, and from statements that failed to resolve, where
@@ -510,12 +511,12 @@ impl NameResolver {
         let mut scopes = ScopeTree::new();
         let mut symbols = SymbolTable::default();
 
-        let mut native_slots = HashMap::default();
+        let mut native_count = 0;
         let mut intrinsics = HashMap::default();
-        for (slot, (builtin, intrinsic)) in builtins.into_iter().enumerate() {
-            let symbol = symbols.declare(builtin.to_string(), BindingKind::Function);
+        for (builtin, intrinsic) in builtins {
+            let symbol = symbols.declare(builtin, BindingKind::Function);
             scopes.bind(symbol, &symbols);
-            native_slots.insert(symbol, slot);
+            native_count += 1;
             if let Some(intrinsic) = intrinsic {
                 intrinsics.insert(symbol, intrinsic);
             }
@@ -523,7 +524,7 @@ impl NameResolver {
         let builtin_types = builtin_types
             .into_iter()
             .map(|name| {
-                let symbol = symbols.declare(name.to_string(), BindingKind::Type);
+                let symbol = symbols.declare(name, BindingKind::Type);
                 scopes.bind_type(symbol);
                 symbol
             })
@@ -546,7 +547,7 @@ impl NameResolver {
             type_names: Default::default(),
             structs: Default::default(),
             type_parameters: Default::default(),
-            native_slots,
+            native_count,
             builtin_types,
             intrinsics,
             errors: Default::default(),
@@ -604,9 +605,7 @@ impl NameResolver {
 
     /// The native symbols in registry order: the first is the native in slot 0.
     pub fn native_symbols(&self) -> Vec<SymbolId> {
-        let mut natives = self.native_slots.iter().collect::<Vec<_>>();
-        natives.sort_by_key(|&(_, &slot)| slot);
-        natives.into_iter().map(|(&symbol, _)| symbol).collect()
+        (0..self.native_count).map(SymbolId).collect()
     }
 
     /// The symbols of the built-in types, in the order their names were
@@ -710,7 +709,7 @@ impl NameResolver {
     /// The native's position in the function registry, which is also its global
     /// slot in the VM. `None` for anything that isn't a native.
     pub fn native_slot(&self, symbol: SymbolId) -> Option<usize> {
-        self.native_slots.get(&symbol).copied()
+        (symbol.0 < self.native_count).then_some(symbol.0)
     }
 
     /// What the compiler writes in place of a use of `symbol`, if it's an
@@ -721,7 +720,7 @@ impl NameResolver {
 
     /// How many natives the resolver was created with.
     pub fn native_count(&self) -> usize {
-        self.native_slots.len()
+        self.native_count
     }
 
     /// The parameter scope of the function declared at `function`.
@@ -1360,7 +1359,7 @@ impl NameResolver {
                 identifier, span, ..
             } => {
                 let symbol = self.lookup(identifier, *span)?;
-                if self.native_slots.contains_key(&symbol) {
+                if self.native_slot(symbol).is_some() {
                     return Err(NameResolutionError::AssignToBuiltin {
                         name: identifier.clone(),
                         span: *span,
