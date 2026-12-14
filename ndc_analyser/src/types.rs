@@ -23,8 +23,9 @@ use unify::Deferred;
 pub(crate) struct TypeTable {
     types: HashMap<SymbolId, StaticType>,
     builtins: Rc<dyn Builtins>,
-    /// The global slot of each built-in's symbol.
-    builtin_slots: HashMap<SymbolId, usize>,
+    /// How many built-ins there are, which the resolver declared first:
+    /// built-in `i` is symbol `i`.
+    builtin_count: usize,
 }
 
 impl Default for TypeTable {
@@ -32,7 +33,7 @@ impl Default for TypeTable {
     fn default() -> Self {
         Self::with_builtins(
             Rc::new(Vec::<(String, StaticType, Option<ndc_core::Intrinsic>)>::new()),
-            HashMap::default(),
+            0,
         )
     }
 }
@@ -41,28 +42,25 @@ impl std::fmt::Debug for TypeTable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TypeTable")
             .field("types", &self.types)
-            .field("builtin_slots", &self.builtin_slots)
+            .field("builtin_count", &self.builtin_count)
             .finish_non_exhaustive()
     }
 }
 
 impl TypeTable {
-    /// A table whose built-ins are `builtins`, each under the symbol
-    /// `builtin_slots` gives its slot.
-    pub(crate) fn with_builtins(
-        builtins: Rc<dyn Builtins>,
-        builtin_slots: HashMap<SymbolId, usize>,
-    ) -> Self {
+    /// A table whose built-ins are the first `builtin_count` of `builtins`,
+    /// each under the symbol of its slot.
+    pub(crate) fn with_builtins(builtins: Rc<dyn Builtins>, builtin_count: usize) -> Self {
         Self {
             types: HashMap::default(),
             builtins,
-            builtin_slots,
+            builtin_count,
         }
     }
 
     /// The global slot of `symbol`, if it's a built-in's.
     pub(crate) fn builtin_slot(&self, symbol: SymbolId) -> Option<usize> {
-        self.builtin_slots.get(&symbol).copied()
+        symbol.native_slot(self.builtin_count)
     }
 
     /// The type parameters `symbol`'s signature declares, if it's a
@@ -82,13 +80,13 @@ impl TypeTable {
     }
 
     pub(crate) fn get_type(&self, symbol: SymbolId) -> &StaticType {
-        if let Some(typ) = self.types.get(&symbol) {
-            return typ;
+        match self.builtin_slot(symbol) {
+            Some(slot) => self.builtins.static_type(slot),
+            None => self
+                .types
+                .get(&symbol)
+                .expect("internal error: a value is analysed after its declaration"),
         }
-        let slot = self
-            .builtin_slot(symbol)
-            .expect("internal error: a value is analysed after its declaration");
-        self.builtins.static_type(slot)
     }
 
     /// Replaces the settled type variables in every value's type with what

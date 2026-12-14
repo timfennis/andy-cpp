@@ -1561,8 +1561,8 @@ impl Analyser {
         // be called, which is said best once it's settled.
         if reachable.iter().any(|&symbol| {
             matches!(
-                self.vars.resolve(self.types.get_type(symbol)),
-                StaticType::Var(var) if self.vars.is_literal(var)
+                self.vars.head(self.types.get_type(symbol)),
+                StaticType::Var(var) if self.vars.is_literal(*var)
             )
         }) {
             return None;
@@ -1766,7 +1766,7 @@ impl Analyser {
                             self.overloads()
                                 .parameters_of(symbol)
                                 .is_some_and(|parameters| {
-                                    parameters == [known.clone(), known.clone()]
+                                    matches!(&parameters[..], [x, y] if x == known && y == known)
                                 })
                         })
                 {
@@ -2754,12 +2754,11 @@ impl Analyser {
     }
 
     /// Whether the parameters `symbol` declares can't take `arguments`, by
-    /// how many there are or the outside of their types alone: an `Int`
-    /// where a `String` is expected. Most overloads of an operator can't
-    /// take a call's operands, and this turns them down without making
-    /// their types, which [`Self::could_accept`] would only to find the same.
-    /// A type name is only taken by the same name, as unifying does, but for
-    /// an `Iterable`, which takes any sequence.
+    /// how many there are or the shape of their types alone: an `Int`
+    /// where a `String` is expected, or a `(SymInt, SymInt)` where an
+    /// `(Int, Int)` is. Most overloads of an operator can't take a call's
+    /// operands, and this turns them down without making their types,
+    /// which [`Self::could_accept`] would only to find the same.
     fn cannot_take(&self, symbol: SymbolId, arguments: &[StaticType]) -> bool {
         let StaticType::Function {
             parameters: Some(parameters),
@@ -2775,13 +2774,40 @@ impl Analyser {
             return false;
         }
         parameters.len() != arguments.len()
-            || parameters.iter().zip(arguments).any(|(parameter, argument)| {
-                let StaticType::Named(expected, _) = parameter else {
-                    return false;
-                };
-                *expected != TypeCtor::Iterable
-                    && matches!(self.vars.head(argument), StaticType::Named(given, _) if given != expected)
-            })
+            || parameters
+                .iter()
+                .zip(arguments)
+                .any(|(parameter, argument)| self.clashes(parameter, argument))
+    }
+
+    /// Whether a value of type `argument` can't be passed for `parameter`
+    /// because their shapes differ where both are settled: a type name is
+    /// only taken by the same name, as unifying does, but for an
+    /// `Iterable`, which takes any sequence, and a tuple only by a tuple of
+    /// as many elements that each fit. Says nothing about a variable, a
+    /// type parameter, or a tuple with another spread into it.
+    fn clashes(&self, parameter: &StaticType, argument: &StaticType) -> bool {
+        let has_spread = |elements: &[StaticType]| {
+            elements
+                .iter()
+                .any(|element| matches!(element, StaticType::Spread(_)))
+        };
+        match (parameter, self.vars.head(argument)) {
+            (StaticType::Named(TypeCtor::Iterable, _), _) => false,
+            (StaticType::Named(expected, _), StaticType::Named(given, _)) => expected != given,
+            (StaticType::Named(..), StaticType::Tuple(_))
+            | (StaticType::Tuple(_), StaticType::Named(..)) => true,
+            (StaticType::Tuple(expected), StaticType::Tuple(given))
+                if !has_spread(expected) && !has_spread(given) =>
+            {
+                expected.len() != given.len()
+                    || expected
+                        .iter()
+                        .zip(given)
+                        .any(|(parameter, argument)| self.clashes(parameter, argument))
+            }
+            _ => false,
+        }
     }
 
     /// The type parameters `symbol` takes type arguments for, in order:

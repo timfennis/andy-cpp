@@ -559,6 +559,11 @@ impl NameResolver {
     /// reaches through captures it. In `fn outer() { let x = 1; fn inner() { x } }`,
     /// the use of `x` adds `x` to `inner`'s captures.
     fn record_use(&mut self, symbol: SymbolId) {
+        // A native is a global, which nothing captures: an operator has
+        // many of them, and every use of it is a use of each.
+        if self.native_slot(symbol).is_some() {
+            return;
+        }
         let crossed = self.scopes.crossed_functions(symbol);
         if crossed.is_empty() {
             return;
@@ -709,7 +714,7 @@ impl NameResolver {
     /// The native's position in the function registry, which is also its global
     /// slot in the VM. `None` for anything that isn't a native.
     pub fn native_slot(&self, symbol: SymbolId) -> Option<usize> {
-        (symbol.0 < self.native_count).then_some(symbol.0)
+        symbol.native_slot(self.native_count)
     }
 
     /// What the compiler writes in place of a use of `symbol`, if it's an
