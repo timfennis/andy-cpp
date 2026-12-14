@@ -231,12 +231,16 @@ impl<'a> Overloads<'a> {
 
     /// The parameter types of `symbol`, if it's a function that isn't
     /// variadic.
-    pub(crate) fn parameters_of(self, symbol: SymbolId) -> Option<Vec<StaticType>> {
-        match self.type_of(symbol).into_owned() {
-            StaticType::Function {
+    pub(crate) fn parameters_of(self, symbol: SymbolId) -> Option<Cow<'a, [StaticType]>> {
+        match self.type_of(symbol) {
+            Cow::Borrowed(StaticType::Function {
                 parameters: Some(parameters),
                 ..
-            } => Some(parameters),
+            }) => Some(Cow::Borrowed(parameters)),
+            Cow::Owned(StaticType::Function {
+                parameters: Some(parameters),
+                ..
+            }) => Some(Cow::Owned(parameters)),
             _ => None,
         }
     }

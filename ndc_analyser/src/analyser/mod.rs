@@ -237,12 +237,7 @@ impl Analyser {
         let tuple_index = (0..builtins.count())
             .find(|&slot| builtins.intrinsic(slot) == Some(Intrinsic::TupleIndex))
             .map(|slot| symbols[slot]);
-        let builtin_slots = symbols
-            .into_iter()
-            .enumerate()
-            .map(|(slot, symbol)| (symbol, slot))
-            .collect();
-        let types = TypeTable::with_builtins(builtins, builtin_slots);
+        let types = TypeTable::with_builtins(builtins, resolver.native_count());
         Self {
             any_index,
             tuple_index,

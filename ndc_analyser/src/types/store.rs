@@ -494,7 +494,6 @@ impl TypeVars {
             .replace(&|part| matches!(part, StaticType::Var(_)).then_some(StaticType::Unknown))
     }
 
-    /// `typ`, or what it stands for if it's a settled variable.
     /// What `typ` is at the top, following the variables settled so far
     /// without copying anything: [`Self::shallow`] for a look at the outside
     /// of a type.
@@ -507,6 +506,7 @@ impl TypeVars {
         typ
     }
 
+    /// `typ`, or what it stands for if it's a settled variable.
     pub(super) fn shallow(&self, typ: &StaticType) -> StaticType {
         match typ {
             StaticType::Var(var) => self
