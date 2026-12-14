@@ -280,23 +280,13 @@ impl Analyser {
         if reachable.len() == 1 {
             return Some(intrinsic);
         }
-        for group in self.overloads().reachable_groups(&candidates) {
-            let viable = group
-                .into_iter()
-                .filter(|&symbol| self.could_accept(symbol, type_arguments, arguments))
-                .collect::<Vec<_>>();
-            match viable[..] {
-                [] => {}
-                [only] => {
-                    return self
-                        .resolver
-                        .intrinsic(only)
-                        .map(|intrinsic| (only, intrinsic));
-                }
-                _ => return None,
-            }
+        match self.nearest_viable(&candidates, type_arguments, arguments)[..] {
+            [only] => self
+                .resolver
+                .intrinsic(only)
+                .map(|intrinsic| (only, intrinsic)),
+            _ => None,
         }
-        None
     }
 
     /// Analyses the call at `callee` of the intrinsic `symbol`, which no

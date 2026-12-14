@@ -663,13 +663,9 @@ impl Analyser {
             let Constraint::Call(call) = &waiting.constraint else {
                 continue;
             };
-            let reachable = self.overloads().reachable_symbols(call.candidates());
-            let mut takers = Vec::new();
-            for candidate in reachable {
-                if self.could_accept(candidate, call.type_arguments(), call.arguments()) {
-                    takers.push(candidate);
-                }
-            }
+            let takers = self
+                .viable_groups(call.candidates(), call.type_arguments(), call.arguments())
+                .concat();
             if takers.len() > 1 && takers.contains(&symbol) {
                 self.emit(AnalysisError::overloaded_recursion_needs_return_type(
                     &name,

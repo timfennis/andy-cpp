@@ -1518,9 +1518,11 @@ impl Analyser {
             && self.copied_through.is_none()
             && self.recording.is_none()
             && reachable.contains(&function)
-            && reachable.iter().all(|&symbol| {
-                symbol == function || !self.could_accept(symbol, &call.type_arguments, &arguments)
-            })
+            && self
+                .viable_groups(&call.candidates, &call.type_arguments, &arguments)
+                .concat()
+                .iter()
+                .all(|&symbol| symbol == function)
             && let StaticType::Function {
                 parameters: Some(parameters),
                 ..
@@ -1669,11 +1671,8 @@ impl Analyser {
             return false;
         }
         let viable = self
-            .overloads()
-            .reachable_symbols(&call.candidates)
-            .into_iter()
-            .filter(|&symbol| self.could_accept(symbol, &call.type_arguments, arguments))
-            .collect::<Vec<_>>();
+            .viable_groups(&call.candidates, &call.type_arguments, arguments)
+            .concat();
         let mut agreed: Option<Vec<Option<StaticType>>> = None;
         for symbol in viable {
             let Some(mut made) = self.type_argument_bindings(symbol, &call.type_arguments) else {
@@ -1930,21 +1929,17 @@ impl Analyser {
         arguments: &[StaticType],
         kind: CallKind,
     ) -> EarlyOverload {
-        let reachable = self.overloads().reachable_symbols(candidates);
         let literals = arguments
             .iter()
             .flat_map(|argument| self.vars.unsettled(argument))
             .any(|var| self.vars.is_literal(var));
-        let viable = reachable
-            .iter()
-            .copied()
-            .filter(|&symbol| self.could_accept(symbol, type_arguments, arguments))
-            .collect::<Vec<_>>();
+        let groups = self.viable_groups(candidates, type_arguments, arguments);
+        let viable = groups.concat();
         match viable[..] {
             // A literal may still become `Any`, which an overload that can't
             // take it now might take: `[1, "s"]` holds `Any`s, which
             // `p(x: String)` may get.
-            [] if literals && self.fits_once_any(&reachable, type_arguments, arguments, None) => {
+            [] if literals && self.fits_once_any(candidates, type_arguments, arguments, None) => {
                 EarlyOverload::Undecided
             }
             [] => EarlyOverload::NoneFits,
@@ -1954,7 +1949,7 @@ impl Analyser {
                     && self.shapes_known(only, arguments)
                     && !(literals
                         && self.fits_once_any(
-                            &reachable,
+                            candidates,
                             type_arguments,
                             arguments,
                             Some(only),
@@ -1963,16 +1958,16 @@ impl Analyser {
                 EarlyOverload::Only(only)
             }
             [_] => EarlyOverload::Undecided,
-            _ => match self.dominant(candidates, &viable, type_arguments, arguments, kind) {
+            _ => match self.dominant(&groups[0], type_arguments, arguments, kind) {
                 Some(dominant) => EarlyOverload::Only(dominant),
                 None => EarlyOverload::Undecided,
             },
         }
     }
 
-    /// The one of `viable`, the overloads that could take `arguments`, that
-    /// resolution picks however their unknown parts turn out: it's in the
-    /// nearest scope with one of them, takes the arguments without settling
+    /// The one of `nearest`, the overloads that could take `arguments` in
+    /// the nearest scope with one that could, that resolution picks however
+    /// their unknown parts turn out: it takes the arguments without settling
     /// any unknown part of them or making two of them one, and is narrower
     /// than the others in its scope. As it always takes the call, overloads
     /// further out never get it, and nearer ones can't take it. In
@@ -1982,8 +1977,7 @@ impl Analyser {
     /// overloads taking an `Any` take, so it leaves the pick open.
     fn dominant(
         &mut self,
-        candidates: &Candidates,
-        viable: &[SymbolId],
+        nearest: &[SymbolId],
         type_arguments: &[StaticType],
         arguments: &[StaticType],
         kind: CallKind,
@@ -1995,18 +1989,7 @@ impl Analyser {
         {
             return None;
         }
-        let nearest = self
-            .overloads()
-            .reachable_groups(candidates)
-            .into_iter()
-            .map(|group| {
-                group
-                    .into_iter()
-                    .filter(|symbol| viable.contains(symbol))
-                    .collect::<Vec<_>>()
-            })
-            .find(|group| !group.is_empty())?;
-        let narrowest = self.most_specific(&nearest)?;
+        let narrowest = self.most_specific(nearest)?;
         if !self.shapes_known(narrowest, arguments) {
             return None;
         }
@@ -2133,20 +2116,20 @@ impl Analyser {
             .collect()
     }
 
-    /// Whether one of `reachable` other than `except` takes `arguments`
-    /// once each literal among them is `Any`.
+    /// Whether an overload of `candidates` other than `except` takes
+    /// `arguments` once each literal among them is `Any`.
     fn fits_once_any(
         &mut self,
-        reachable: &[SymbolId],
+        candidates: &Candidates,
         type_arguments: &[StaticType],
         arguments: &[StaticType],
         except: Option<SymbolId>,
     ) -> bool {
         let as_any = self.as_any(arguments, |var| self.vars.is_literal(var));
-        reachable
+        self.viable_groups(candidates, type_arguments, &as_any)
+            .concat()
             .iter()
-            .filter(|&&symbol| Some(symbol) != except)
-            .any(|&symbol| self.could_accept(symbol, type_arguments, &as_any))
+            .any(|&symbol| Some(symbol) != except)
     }
 
     /// The overload a call with arguments of these types means, which
@@ -2223,41 +2206,35 @@ impl Analyser {
         type_arguments: &[StaticType],
         arguments: &[StaticType],
     ) -> Pick {
-        for group in self.overloads().reachable_groups(candidates) {
-            let viable = group
-                .into_iter()
-                .filter(|&symbol| self.could_accept(symbol, type_arguments, arguments))
-                .collect::<Vec<_>>();
-            let Some(&first) = viable.first() else {
-                continue;
-            };
-            let fixed = viable
-                .iter()
-                .copied()
-                .filter(|&symbol| self.overloads().parameters_of(symbol).is_some())
-                .collect::<Vec<_>>();
-            let narrowest = match fixed[..] {
-                [] if viable.len() == 1 => Some(first),
-                [] => None,
-                [only] => Some(only),
-                _ => self.most_specific(&fixed),
-            };
-            let tied = if fixed.is_empty() { viable } else { fixed };
-            // Overloads with the same parameters were reported where the
-            // later one redefines the earlier, which a call then means.
-            let redefined = tied
-                .iter()
-                .map(|&symbol| {
-                    redefinable_parameters(self.overloads().parameters_of(symbol).as_deref())
-                })
-                .all_equal();
-            return match narrowest {
-                Some(symbol) => Pick::One(symbol),
-                None if redefined => Pick::One(tied[0]),
-                None => Pick::Tied(tied),
-            };
+        let viable = self.nearest_viable(candidates, type_arguments, arguments);
+        let Some(&first) = viable.first() else {
+            return Pick::None;
+        };
+        let fixed = viable
+            .iter()
+            .copied()
+            .filter(|&symbol| self.overloads().parameters_of(symbol).is_some())
+            .collect::<Vec<_>>();
+        let narrowest = match fixed[..] {
+            [] if viable.len() == 1 => Some(first),
+            [] => None,
+            [only] => Some(only),
+            _ => self.most_specific(&fixed),
+        };
+        let tied = if fixed.is_empty() { viable } else { fixed };
+        // Overloads with the same parameters were reported where the
+        // later one redefines the earlier, which a call then means.
+        let redefined = tied
+            .iter()
+            .map(|&symbol| {
+                redefinable_parameters(self.overloads().parameters_of(symbol).as_deref())
+            })
+            .all_equal();
+        match narrowest {
+            Some(symbol) => Pick::One(symbol),
+            None if redefined => Pick::One(tied[0]),
+            None => Pick::Tied(tied),
         }
-        Pick::None
     }
 
     /// Resolves `call` with the arguments as they are, reporting it when no
@@ -2722,6 +2699,53 @@ impl Analyser {
                 .all(|(j, wider)| i == j || is_strictly_more_specific(narrower, wider))
         })?;
         Some(symbols[narrowest])
+    }
+
+    /// The overloads of `candidates` that could take a call with these type
+    /// arguments and arguments, as [`Self::could_accept`] says, grouped by
+    /// the scope they're declared in, nearest first. A scope with none of
+    /// them is left out.
+    pub(super) fn viable_groups(
+        &mut self,
+        candidates: &Candidates,
+        type_arguments: &[StaticType],
+        arguments: &[StaticType],
+    ) -> Vec<Vec<SymbolId>> {
+        self.overloads()
+            .reachable_groups(candidates)
+            .into_iter()
+            .map(|group| self.viable_in(group, type_arguments, arguments))
+            .filter(|viable| !viable.is_empty())
+            .collect()
+    }
+
+    /// The first of [`Self::viable_groups`], without trying the overloads
+    /// further out: the overloads a call picks among.
+    pub(super) fn nearest_viable(
+        &mut self,
+        candidates: &Candidates,
+        type_arguments: &[StaticType],
+        arguments: &[StaticType],
+    ) -> Vec<SymbolId> {
+        self.overloads()
+            .reachable_groups(candidates)
+            .into_iter()
+            .map(|group| self.viable_in(group, type_arguments, arguments))
+            .find(|viable| !viable.is_empty())
+            .unwrap_or_default()
+    }
+
+    /// The overloads of one scope's `group` that could take the call.
+    fn viable_in(
+        &mut self,
+        group: Vec<SymbolId>,
+        type_arguments: &[StaticType],
+        arguments: &[StaticType],
+    ) -> Vec<SymbolId> {
+        group
+            .into_iter()
+            .filter(|&symbol| self.could_accept(symbol, type_arguments, arguments))
+            .collect()
     }
 
     /// Whether `symbol` can accept arguments of these types, where each part
