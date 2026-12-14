@@ -2732,6 +2732,9 @@ impl Analyser {
         type_arguments: &[StaticType],
         arguments: &[StaticType],
     ) -> bool {
+        if self.cannot_take(symbol, arguments) {
+            return false;
+        }
         let function = self.vars.resolve(self.types.get_type(symbol));
         let Some(mut made) = self.type_argument_bindings(symbol, type_arguments) else {
             return false;
@@ -2748,6 +2751,37 @@ impl Analyser {
             };
             vars.bind_arguments(&parameters, arguments)
         })
+    }
+
+    /// Whether the parameters `symbol` declares can't take `arguments`, by
+    /// how many there are or the outside of their types alone: an `Int`
+    /// where a `String` is expected. Most overloads of an operator can't
+    /// take a call's operands, and this turns them down without making
+    /// their types, which [`Self::could_accept`] would only to find the same.
+    /// A type name is only taken by the same name, as unifying does, but for
+    /// an `Iterable`, which takes any sequence.
+    fn cannot_take(&self, symbol: SymbolId, arguments: &[StaticType]) -> bool {
+        let StaticType::Function {
+            parameters: Some(parameters),
+            ..
+        } = self.types.get_type(symbol)
+        else {
+            return false;
+        };
+        if parameters
+            .iter()
+            .any(|parameter| matches!(parameter, StaticType::Spread(_)))
+        {
+            return false;
+        }
+        parameters.len() != arguments.len()
+            || parameters.iter().zip(arguments).any(|(parameter, argument)| {
+                let StaticType::Named(expected, _) = parameter else {
+                    return false;
+                };
+                *expected != TypeCtor::Iterable
+                    && matches!(self.vars.head(argument), StaticType::Named(given, _) if given != expected)
+            })
     }
 
     /// The type parameters `symbol` takes type arguments for, in order:

@@ -495,6 +495,18 @@ impl TypeVars {
     }
 
     /// `typ`, or what it stands for if it's a settled variable.
+    /// What `typ` is at the top, following the variables settled so far
+    /// without copying anything: [`Self::shallow`] for a look at the outside
+    /// of a type.
+    pub(crate) fn head<'a>(&'a self, mut typ: &'a StaticType) -> &'a StaticType {
+        while let StaticType::Var(var) = typ
+            && let Some(solution) = self.solution(*var)
+        {
+            typ = solution;
+        }
+        typ
+    }
+
     pub(super) fn shallow(&self, typ: &StaticType) -> StaticType {
         match typ {
             StaticType::Var(var) => self
