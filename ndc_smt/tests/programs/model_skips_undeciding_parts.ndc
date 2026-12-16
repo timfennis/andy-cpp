@@ -1,0 +1,18 @@
+// A model's value of `ite`, `&`, `|` and `implies` looks only at the parts
+// that decide it, as Z3's does: dividing by a `y` of 0 where that isn't
+// needed is no error
+let x = int_var("x");
+let y = int_var("y");
+let m = solve([y == 0, x == 5]).unwrap;
+print(m[ite(y == 0, 0, x \ y)]);
+print(m[ite(y != 0, x \ y, 7)]);
+print(m[(y != 0) & (x \ y > 1)]);
+print(m[(y == 0) | (x \ y > 1)]);
+print(m[implies(y != 0, x \ y > 1)]);
+print(m[all([x == 5, y == 0, x > 1])]);
+// expect-output: 0
+// expect-output: 7
+// expect-output: false
+// expect-output: true
+// expect-output: true
+// expect-output: true

@@ -1,0 +1,14 @@
+// `\` on terms rounds down, as it does on Ints, also by a negative divisor
+let x = int_var("x");
+let y = int_var("y");
+let m = solve([x == 7, y == -2]).unwrap;
+print(7 \ -2);
+print(m[x \ y]);
+print(m[x \ 2]);
+print(7 %% -2);
+print(m[x %% y]);
+// expect-output: -4
+// expect-output: -4
+// expect-output: 3
+// expect-output: 1
+// expect-output: 1

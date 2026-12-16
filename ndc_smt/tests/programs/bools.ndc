@@ -1,0 +1,7 @@
+// SymBool variables combine with & | ! and implies
+let x = int_var("x");
+let p = bool_var("p");
+let q = bool_var("q");
+let m = solve([p | q, !p, implies(q, x == 42)]).unwrap;
+print(m[p], m[q], m[x]);
+// expect-output: false true 42

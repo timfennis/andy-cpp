@@ -1,0 +1,7 @@
+// any string names a variable, even one SMT-LIB uses itself, and an Int and a Real may share a name
+let a = int_var("and");
+let b = int_var("x|y");
+let c = real_var("and");
+let m = solve([a == 2, b == a + 1, c * 2 == 1]).unwrap;
+print(m[a], m[b], m[c]);
+// expect-output: 2 3 1/2

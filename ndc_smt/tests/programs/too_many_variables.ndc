@@ -1,0 +1,3 @@
+// a list of more variables than fit in memory is an error, not an abort
+print(len(int_vars("v", 1000000000000000)));
+// expect-error: can't make a list of 1000000000000000 variables

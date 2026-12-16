@@ -1,0 +1,15 @@
+// a term to an Int power is a product of the term with itself, each square
+// written once
+let a = int_var("a");
+let b = int_var("b");
+let c = int_var("c");
+let m = solve([a ^ 2 + b ^ 2 == c ^ 2, a > 0, b > 0, c > 0]).unwrap;
+print(m[a] ^ 2 + m[b] ^ 2 == m[c] ^ 2);
+print(a ^ 0, a ^ 1, a ^ 5);
+let r = real_var("r");
+print(solve([r ^ 2 == 2]) != None, r ^ 3);
+print(a ^ -1);
+// expect-output: true
+// expect-output: 1 a (let ((t0 (* a a))) (* a (* t0 t0)))
+// expect-output: true (* r (* r r))
+// expect-error: an exponent of 0 or more, not -1

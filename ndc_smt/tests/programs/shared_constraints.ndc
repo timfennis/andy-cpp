@@ -1,0 +1,12 @@
+// Constraints that share parts, as sums of the first few of many variables
+// do, are sent and solved with each part once, so this takes a moment
+let xs = int_vars("x", 8000);
+let total = sym(0);
+let constraints = [];
+for x in xs {
+    total = total + x;
+    constraints.push(x == 1);
+    constraints.push(total >= 0);
+}
+print(solve(constraints).unwrap[total]);
+// expect-output: 8000

@@ -54,7 +54,7 @@ pub fn docs(query: Option<&str>, no_color: bool) -> anyhow::Result<()> {
     }
 
     let mut interpreter = Interpreter::capturing();
-    interpreter.configure(ndc_stdlib::register);
+    interpreter.configure(crate::register_natives);
 
     let table = interpreter.natives();
     let natives = (0..table.len()).map(|slot| Documented {
