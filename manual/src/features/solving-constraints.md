@@ -31,7 +31,7 @@ the variables:
 ```ndc,norun
 let x = int_var("x");
 print(solve([x > 5, x < 3]));  // None
-let model = solve([x * x == 49, x < 0]).unwrap;
+let model = solve([x ^ 2 == 49, x < 0]).unwrap;
 print(model[x], model[x * 2 + 1]);  // -7 -13
 ```
 

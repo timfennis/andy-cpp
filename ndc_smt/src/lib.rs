@@ -199,6 +199,35 @@ fn binary(op: Op, left: Rc<Term>, right: Rc<Term>) -> Rc<Term> {
     Term::app(op, vec![left, right])
 }
 
+/// `base` to the power `exponent`, an `Int`, as a product: `one` for 0,
+/// and otherwise squares of `base` multiplied, each written once, so
+/// `x ^ 4` is `(* t0 t0)` with `t0` as `(* x x)`.
+fn power(base: Rc<Term>, exponent: &Value, one: Rc<Term>) -> Result<Rc<Term>, VmError> {
+    let Value::Int(exponent) = *exponent else {
+        unreachable!("internal error: the exponent {exponent} isn't an Int");
+    };
+    let Ok(mut exponent) = u64::try_from(exponent) else {
+        return Err(VmError::native(format!(
+            "a term's power needs an exponent of 0 or more, not {exponent}"
+        )));
+    };
+    let mut result: Option<Rc<Term>> = None;
+    let mut square = base;
+    while exponent > 0 {
+        if exponent & 1 == 1 {
+            result = Some(match result {
+                None => Rc::clone(&square),
+                Some(result) => binary(Op::Mul, result, Rc::clone(&square)),
+            });
+        }
+        exponent >>= 1;
+        if exponent > 0 {
+            square = binary(Op::Mul, Rc::clone(&square), square);
+        }
+    }
+    Ok(result.unwrap_or(one))
+}
+
 fn declare(
     env: &mut NativeRegistry<NativeSpec>,
     name: &'static str,
@@ -423,6 +452,17 @@ fn register_int_operators(env: &mut NativeRegistry<NativeSpec>) {
 
     declare(
         env,
+        "^",
+        "(SymInt, Int) -> SymInt",
+        "The term of the power, a product of the term with itself: `x ^ 2` is `x * x`.",
+        |args| {
+            let [base, exponent] = exactly(args);
+            Ok(int_value(power(int_term(base), exponent, Term::int(1))?))
+        },
+    );
+
+    declare(
+        env,
         "-",
         "(SymInt) -> SymInt",
         "The term of the negation.",
@@ -469,6 +509,18 @@ fn register_real_operators(env: &mut NativeRegistry<NativeSpec>) {
             );
         }
     }
+
+    declare(
+        env,
+        "^",
+        "(SymReal, Int) -> SymReal",
+        "The term of the power, a product of the term with itself: `r ^ 2` is `r * r`.",
+        |args| {
+            let [base, exponent] = exactly(args);
+            let one = Term::real(BigRational::from_integer(1.into()));
+            Ok(real_value(power(real_term(base)?, exponent, one)?))
+        },
+    );
 
     declare(
         env,
