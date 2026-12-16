@@ -7,7 +7,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use ndc_core::{FunctionRegistry, OpaqueType};
+use ndc_core::{NativeRegistry, OpaqueType};
 use ndc_interpreter::{Interpreter, NativeSpec, Value};
 use ndc_vm::value::{NativeFunc, Object, OpaqueValue};
 
@@ -37,10 +37,10 @@ impl OpaqueValue for Token {
 
 /// The standard library, `Token`, `token(Int) -> Token` and
 /// `token_id(Token) -> Int`.
-fn register(env: &mut FunctionRegistry<NativeSpec>) {
+fn register(env: &mut NativeRegistry<NativeSpec>) {
     ndc_stdlib::register(env);
     env.declare_opaque_type(&TOKEN);
-    env.declare_global_fn(NativeSpec::with_signature(
+    env.declare_native(NativeSpec::with_signature(
         "token",
         "The token numbered `id`.",
         "(Int) -> Token",
@@ -53,7 +53,7 @@ fn register(env: &mut FunctionRegistry<NativeSpec>) {
             }))
         },
     ));
-    env.declare_global_fn(NativeSpec::with_signature(
+    env.declare_native(NativeSpec::with_signature(
         "token_id",
         "The number of `token`.",
         "(Token) -> Int",

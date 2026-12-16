@@ -46,7 +46,7 @@ pub fn export_module(_attr: TokenStream, item: TokenStream) -> TokenStream {
     }
 
     let register_function = quote! {
-        pub fn register(env: &mut ndc_core::FunctionRegistry<ndc_vm::NativeSpec>) {
+        pub fn register(env: &mut ndc_core::NativeRegistry<ndc_vm::NativeSpec>) {
             #(#registrations)*
         }
     };

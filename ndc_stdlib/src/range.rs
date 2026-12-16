@@ -1,15 +1,15 @@
 //! The functions that make a range from another: `step_by` and `reversed`.
 
 use crate::exactly;
-use ndc_core::FunctionRegistry;
+use ndc_core::NativeRegistry;
 use ndc_vm::NativeSpec;
 use ndc_vm::error::VmError;
 use ndc_vm::value::{NativeFunc, Object, Value};
 
-pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
+pub fn register(env: &mut NativeRegistry<NativeSpec>) {
     let doc = "Every `step`th number of the range, from its first: `(0..10).step_by(3)` gives 0, 3, 6 and 9. The step is at least 1; `reversed` counts down.";
     for signature in ["(Range, Int) -> Range", "(RangeFrom, Int) -> RangeFrom"] {
-        env.declare_global_fn(NativeSpec::with_signature(
+        env.declare_native(NativeSpec::with_signature(
             "step_by",
             doc,
             signature,
@@ -22,7 +22,7 @@ pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
         ));
     }
 
-    env.declare_global_fn(NativeSpec::with_signature(
+    env.declare_native(NativeSpec::with_signature(
         "reversed",
         "The numbers of the range in the opposite order: `reversed(0..4)` gives 3, 2, 1 and 0.",
         "(Range) -> Range",

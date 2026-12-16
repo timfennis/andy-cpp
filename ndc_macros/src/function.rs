@@ -1,7 +1,7 @@
 //! Function wrapping logic for `#[export_module]`.
 //!
 //! Takes a `syn::ItemFn` and produces a `WrappedFunction` containing
-//! the inner implementation and its `FunctionRegistry` registration code.
+//! the inner implementation and its `NativeRegistry` registration code.
 
 use crate::types::{NdcType, classify};
 use proc_macro2::TokenStream;
@@ -348,7 +348,7 @@ fn register(
     })?;
     Ok(quote! {
         #native_let
-        env.declare_global_fn(native);
+        env.declare_native(native);
     })
 }
 

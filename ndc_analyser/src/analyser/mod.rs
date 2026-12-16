@@ -209,7 +209,7 @@ impl Analyser {
 
     /// [`Self::new`] for natives, given with the intrinsics among them,
     /// which the compiler writes as bytecode where they're used, as a
-    /// [`ndc_core::FunctionRegistry`] lists them.
+    /// [`ndc_core::NativeRegistry`] lists them.
     pub fn with_natives(natives: Vec<(String, StaticType, Option<Intrinsic>)>) -> Self {
         Self::with_builtins(Rc::new(natives))
     }

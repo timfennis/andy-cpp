@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 /// static MATRIX: OpaqueType = OpaqueType::new("Matrix");
 /// ```
 ///
-/// with [`crate::FunctionRegistry::declare_opaque_type`], signatures and
+/// with [`crate::NativeRegistry::declare_opaque_type`], signatures and
 /// programs can say `Matrix`, and its natives make the values and look
 /// inside them. A value of one never changes once it's made and holds no
 /// values of the program, so the VM shares it as it shares a range.

@@ -26,7 +26,7 @@
 //!   ```
 
 use ndc_analyser::Analyser;
-use ndc_core::FunctionRegistry;
+use ndc_core::NativeRegistry;
 use ndc_lexer::{Lexer, SourceId};
 use ndc_parser::Parser;
 use proptest::prelude::*;
@@ -282,7 +282,7 @@ fn analyse(program: &Program) {
     let Ok(expressions) = Parser::from_tokens(tokens).parse() else {
         return;
     };
-    let mut registry = FunctionRegistry::default();
+    let mut registry = NativeRegistry::default();
     ndc_stdlib::register(&mut registry);
     let mut natives = ndc_vm::Natives::default();
     natives.extend(registry);

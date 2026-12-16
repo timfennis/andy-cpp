@@ -16,25 +16,29 @@ pub use static_type::{StaticType, TypeVar};
 use std::slice::Iter;
 pub use type_constructor::{NamedType, StaticTypeConstructionError, TypeCtor};
 
-/// The natives a program can call, implemented in Rust, in the order they're
-/// registered, which is the order of their global slots.
-pub struct FunctionRegistry<T> {
-    functions: Vec<T>,
+/// What native libraries declare: the natives a program can call,
+/// implemented in Rust, in the order they're declared, which is the order
+/// of their global slots, and the opaque types their signatures and
+/// programs may name.
+pub struct NativeRegistry<T> {
+    natives: Vec<T>,
     opaque_types: Vec<&'static OpaqueType>,
 }
 
-impl<T> Default for FunctionRegistry<T> {
+impl<T> Default for NativeRegistry<T> {
     fn default() -> Self {
         Self {
-            functions: vec![],
+            natives: vec![],
             opaque_types: vec![],
         }
     }
 }
 
-impl<T> FunctionRegistry<T> {
-    pub fn declare_global_fn(&mut self, f: T) {
-        self.functions.push(f)
+impl<T> NativeRegistry<T> {
+    /// Declares `native`, in the global slot after the natives declared so
+    /// far.
+    pub fn declare_native(&mut self, native: T) {
+        self.natives.push(native);
     }
 
     /// Declares `opaque`, a type whose values only natives make and look
@@ -52,13 +56,13 @@ impl<T> FunctionRegistry<T> {
 
     /// The natives, in registration order.
     pub fn iter(&'_ self) -> Iter<'_, T> {
-        self.functions.iter()
+        self.natives.iter()
     }
 
     /// The natives, in registration order.
     #[must_use]
     pub fn into_vec(self) -> Vec<T> {
-        self.functions
+        self.natives
     }
 }
 

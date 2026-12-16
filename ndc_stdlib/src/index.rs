@@ -1,12 +1,12 @@
 use crate::exactly;
-use ndc_core::{ANY_INDEX, FunctionRegistry, StaticType};
+use ndc_core::{ANY_INDEX, NativeRegistry, StaticType};
 use ndc_vm::Vm;
 use ndc_vm::error::VmError;
 use ndc_vm::value::{Function, MapDefault, NativeFunc, Object, Value};
 use ndc_vm::{NativeOp, NativeSpec, ValueIter};
 use std::rc::Rc;
 
-pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
+pub fn register(env: &mut NativeRegistry<NativeSpec>) {
     register_get(env);
     register_set(env);
 }
@@ -38,13 +38,13 @@ fn make_set_func() -> NativeFunc {
     }))
 }
 
-fn register_get(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_get(env: &mut NativeRegistry<NativeSpec>) {
     let doc = "Retrieves an element by index. Supports negative indices and range slicing.";
 
     // An element by its index, or a slice by a range of indices. A range of a
     // deque is a list.
     // An element of a list, which the VM reads with its own instruction.
-    env.declare_global_fn(NativeSpec::operator_with_signature(
+    env.declare_native(NativeSpec::operator_with_signature(
         "[]",
         doc,
         "<T>([T], Int) -> T",
@@ -61,7 +61,7 @@ fn register_get(env: &mut FunctionRegistry<NativeSpec>) {
         "<T>(Deque<T>, Range) -> [T]",
         "<T>(Deque<T>, RangeFrom) -> [T]",
     ] {
-        env.declare_global_fn(NativeSpec::with_signature(
+        env.declare_native(NativeSpec::with_signature(
             "[]",
             doc,
             signature,
@@ -71,7 +71,7 @@ fn register_get(env: &mut FunctionRegistry<NativeSpec>) {
 
     // Indexing a tuple or an `Any`: see `ANY_INDEX`. A map can come here as an
     // `Any`, and its default function takes the VM.
-    env.declare_global_fn(NativeSpec::new(
+    env.declare_native(NativeSpec::new(
         ANY_INDEX,
         doc,
         || StaticType::Function {
@@ -81,7 +81,7 @@ fn register_get(env: &mut FunctionRegistry<NativeSpec>) {
         make_get_func,
     ));
 
-    env.declare_global_fn(NativeSpec::with_signature(
+    env.declare_native(NativeSpec::with_signature(
         "[]",
         doc,
         "<K, V>(%{K: V}, K) -> V",
@@ -89,11 +89,11 @@ fn register_get(env: &mut FunctionRegistry<NativeSpec>) {
     ));
 }
 
-fn register_set(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_set(env: &mut NativeRegistry<NativeSpec>) {
     let doc = "Sets an element by index. Supports negative indices and range slicing for lists and strings.";
 
     // An element of a list, which the VM writes with its own instruction.
-    env.declare_global_fn(NativeSpec::operator_with_signature(
+    env.declare_native(NativeSpec::operator_with_signature(
         "[]=",
         doc,
         "<T>([T], Int, T)",
@@ -105,7 +105,7 @@ fn register_set(env: &mut FunctionRegistry<NativeSpec>) {
         "<T>([T], Range, Iterable<T>)",
         "<T>([T], RangeFrom, Iterable<T>)",
     ] {
-        env.declare_global_fn(NativeSpec::with_signature(
+        env.declare_native(NativeSpec::with_signature(
             "[]=",
             doc,
             signature,
@@ -118,7 +118,7 @@ fn register_set(env: &mut FunctionRegistry<NativeSpec>) {
         "(String, Range, String)",
         "(String, RangeFrom, String)",
     ] {
-        env.declare_global_fn(NativeSpec::with_signature(
+        env.declare_native(NativeSpec::with_signature(
             "[]=",
             doc,
             signature,
@@ -126,7 +126,7 @@ fn register_set(env: &mut FunctionRegistry<NativeSpec>) {
         ));
     }
 
-    env.declare_global_fn(NativeSpec::with_signature(
+    env.declare_native(NativeSpec::with_signature(
         "[]=",
         doc,
         "<K, V>(%{K: V}, K, V)",

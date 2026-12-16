@@ -1,6 +1,6 @@
 use crate::exactly;
 use factorial::Factorial;
-use ndc_core::{FunctionRegistry, StaticType, TypeCtor};
+use ndc_core::{NativeRegistry, StaticType, TypeCtor};
 use ndc_vm::error::VmError;
 use ndc_vm::value::{AdvancedNumber, BinaryOperatorError};
 use ndc_vm::value::{NativeFunc, NumericMode, NumericRef, Object, Value};
@@ -68,7 +68,7 @@ impl BinaryOperation {
     }
 }
 
-pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
+pub fn register(env: &mut NativeRegistry<NativeSpec>) {
     register_binary_arithmetic(env);
     register_unary_arithmetic(env);
     register_comparisons(env);
@@ -83,13 +83,13 @@ pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
 
 /// Declares a native whose type `static_type` makes when it's first used.
 fn declare(
-    env: &mut FunctionRegistry<NativeSpec>,
+    env: &mut NativeRegistry<NativeSpec>,
     name: &'static str,
     documentation: impl Into<Cow<'static, str>>,
     static_type: impl FnOnce() -> StaticType + 'static,
     func: impl Fn(&[Value]) -> Result<Value, VmError> + 'static,
 ) {
-    env.declare_global_fn(NativeSpec::new(name, documentation, static_type, || {
+    env.declare_native(NativeSpec::new(name, documentation, static_type, || {
         NativeFunc::Simple(Box::new(func))
     }));
 }
@@ -97,13 +97,13 @@ fn declare(
 /// Declares a native whose type is a generic signature such as
 /// `<A, B>(A, B) -> Bool`, see [`StaticType::signature`].
 fn declare_signature(
-    env: &mut FunctionRegistry<NativeSpec>,
+    env: &mut NativeRegistry<NativeSpec>,
     name: &'static str,
     signature: impl SignatureText,
     documentation: &'static str,
     func: impl Fn(&[Value]) -> Result<Value, VmError> + 'static,
 ) {
-    env.declare_global_fn(NativeSpec::with_signature(
+    env.declare_native(NativeSpec::with_signature(
         name,
         documentation,
         signature,
@@ -115,13 +115,13 @@ fn declare_signature(
 /// the compiler writes as an instruction of its own where a call resolves to
 /// it.
 fn declare_operator(
-    env: &mut FunctionRegistry<NativeSpec>,
+    env: &mut NativeRegistry<NativeSpec>,
     name: &'static str,
     signature: impl SignatureText,
     documentation: &'static str,
     operator: NativeOp,
 ) {
-    env.declare_global_fn(NativeSpec::operator_with_signature(
+    env.declare_native(NativeSpec::operator_with_signature(
         name,
         documentation,
         signature,
@@ -208,7 +208,7 @@ fn native_error(error: impl std::fmt::Display) -> VmError {
     VmError::native(error.to_string())
 }
 
-fn register_binary_arithmetic(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_binary_arithmetic(env: &mut NativeRegistry<NativeSpec>) {
     const OPERATIONS: [BinaryOperation; 8] = [
         BinaryOperation::Add,
         BinaryOperation::Sub,
@@ -238,7 +238,7 @@ fn register_binary_arithmetic(env: &mut FunctionRegistry<NativeSpec>) {
             // shared closure rediscover the output mode on every call, is what
             // lets `7 % 2` read two `i64`s and take the remainder.
             if let Some(operator) = operation.operator(left_mode, right_mode) {
-                env.declare_global_fn(NativeSpec::operator(
+                env.declare_native(NativeSpec::operator(
                     name,
                     documentation,
                     static_type,
@@ -486,7 +486,7 @@ fn eval_number_binary(
     }
 }
 
-fn register_unary_arithmetic(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_unary_arithmetic(env: &mut NativeRegistry<NativeSpec>) {
     declare_operator(
         env,
         "-",
@@ -539,7 +539,7 @@ const ORDERABLE_PARAMETERS: [&str; 13] = [
     "<..A>((..A), (..A))",
 ];
 
-fn register_comparisons(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_comparisons(env: &mut NativeRegistry<NativeSpec>) {
     for (name, operator, docs) in [
         (
             ">",
@@ -602,7 +602,7 @@ fn register_comparisons(env: &mut FunctionRegistry<NativeSpec>) {
     }
 }
 
-fn register_bitwise(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_bitwise(env: &mut NativeRegistry<NativeSpec>) {
     for (name, operation, docs) in [
         (
             "&",
@@ -705,7 +705,7 @@ fn register_bitwise(env: &mut FunctionRegistry<NativeSpec>) {
     }
 }
 
-fn register_constructors(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_constructors(env: &mut NativeRegistry<NativeSpec>) {
     for mode in NumericMode::ALL {
         declare(
             env,
@@ -722,7 +722,7 @@ fn register_constructors(env: &mut FunctionRegistry<NativeSpec>) {
     }
 }
 
-fn register_aggregates(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_aggregates(env: &mut NativeRegistry<NativeSpec>) {
     for mode in NumericMode::ALL {
         for (name, product) in [("sum", false), ("product", true)] {
             declare(
@@ -851,7 +851,7 @@ enum PreservingUnary {
     Abs,
 }
 
-fn register_number_helpers(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_number_helpers(env: &mut NativeRegistry<NativeSpec>) {
     for mode in NumericMode::ALL.into_iter().rev() {
         declare(
             env,
@@ -1012,7 +1012,7 @@ fn unary_preserving(
     }
 }
 
-fn register_integer_helpers(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_integer_helpers(env: &mut NativeRegistry<NativeSpec>) {
     declare_typed!(
         env,
         "factorial",
@@ -1106,7 +1106,7 @@ fn bigint_number(value: BigInt) -> Value {
     Value::number(AdvancedNumber::Int(value))
 }
 
-fn register_conversions(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_conversions(env: &mut NativeRegistry<NativeSpec>) {
     // What `int` and `float` convert: numbers, booleans, and strings that
     // spell a number.
     for from in ["Int", "Float", "Number", "Bool", "String"] {
@@ -1477,7 +1477,7 @@ impl Transcendental {
     }
 }
 
-fn register_transcendentals(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_transcendentals(env: &mut NativeRegistry<NativeSpec>) {
     for function in Transcendental::ALL {
         declare_typed!(
             env,

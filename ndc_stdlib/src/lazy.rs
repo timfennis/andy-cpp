@@ -13,7 +13,7 @@
 use crate::math::aggregate_values;
 use crate::sequence::{try_sort_by, vm_try_extreme};
 use crate::string::join_to_string;
-use ndc_core::{FunctionRegistry, StaticType};
+use ndc_core::{NativeRegistry, StaticType};
 use ndc_vm::hash_map::HashMap;
 use ndc_vm::value::{Function, NativeFunc, NumericMode, Object, Value};
 use ndc_vm::{Lazy, LazyCursor, NativeSpec, Step, Vm, VmError};
@@ -32,14 +32,14 @@ type FunctionStep = (
 /// A step that takes a count of elements.
 type CountStep = (&'static str, &'static str, fn(usize) -> Step);
 
-pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
+pub fn register(env: &mut NativeRegistry<NativeSpec>) {
     register_lazy(env);
     register_steps(env);
     register_readers(env);
 }
 
 /// `lazy(xs)`.
-fn register_lazy(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_lazy(env: &mut NativeRegistry<NativeSpec>) {
     let doc = "A lazy sequence of the elements of `seq`: functions like `map` and `filter` add a step to it without making any elements, and a `for` loop or a function that reads it makes them, each time it reads it. `[1, 2, 3].lazy.map(f).take(2)` calls `f` twice when it's read.";
     for signature in ["<T>(Iterable<T>) -> Lazy<T>", "<T>(Lazy<T>) -> Lazy<T>"] {
         simple(env, "lazy", doc, signature, |args| {
@@ -50,7 +50,7 @@ fn register_lazy(env: &mut FunctionRegistry<NativeSpec>) {
 
 /// The functions that add a step: each takes a `Lazy` or a `RangeFrom`,
 /// which can't be read to its end, and gives a `Lazy`.
-fn register_steps(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_steps(env: &mut NativeRegistry<NativeSpec>) {
     let with_function: [FunctionStep; 5] = [
         (
             "map",
@@ -173,7 +173,7 @@ fn register_steps(env: &mut FunctionRegistry<NativeSpec>) {
 }
 
 /// The functions that read a lazy sequence.
-fn register_readers(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_readers(env: &mut NativeRegistry<NativeSpec>) {
     with_vm(
         env,
         "list",
@@ -221,7 +221,7 @@ fn register_readers(env: &mut FunctionRegistry<NativeSpec>) {
     }
     for mode in NumericMode::ALL {
         for (name, product) in [("sum", false), ("product", true)] {
-            env.declare_global_fn(NativeSpec::new(
+            env.declare_native(NativeSpec::new(
                 name,
                 "Makes every element of the lazy sequence and gives their sum (`sum`) or product (`product`).",
                 move || StaticType::Function {
@@ -397,7 +397,7 @@ type End = (&'static str, &'static str, &'static str, bool, bool, bool);
 
 /// `first`, `last`, their `?` forms, each with and without a function, and
 /// `find`, the same as `first` with a function.
-fn register_ends(env: &mut FunctionRegistry<NativeSpec>) {
+fn register_ends(env: &mut NativeRegistry<NativeSpec>) {
     let ends: [End; 9] = [
         (
             "first",
@@ -551,13 +551,13 @@ fn count_of(name: &str, value: &Value) -> Result<usize, VmError> {
 }
 
 fn simple(
-    env: &mut FunctionRegistry<NativeSpec>,
+    env: &mut NativeRegistry<NativeSpec>,
     name: &'static str,
     documentation: &'static str,
     signature: &'static str,
     function: impl Fn(&[Value]) -> Result<Value, VmError> + 'static,
 ) {
-    env.declare_global_fn(NativeSpec::with_signature(
+    env.declare_native(NativeSpec::with_signature(
         name,
         documentation,
         signature,
@@ -566,13 +566,13 @@ fn simple(
 }
 
 fn with_vm(
-    env: &mut FunctionRegistry<NativeSpec>,
+    env: &mut NativeRegistry<NativeSpec>,
     name: &'static str,
     documentation: &'static str,
     signature: &'static str,
     function: impl Fn(&[Value], &mut Vm) -> Result<Value, VmError> + 'static,
 ) {
-    env.declare_global_fn(NativeSpec::with_signature(
+    env.declare_native(NativeSpec::with_signature(
         name,
         documentation,
         signature,

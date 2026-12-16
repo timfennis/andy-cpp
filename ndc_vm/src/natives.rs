@@ -4,7 +4,7 @@
 use crate::native_op::NativeOp;
 use crate::value::{NativeFunc, NativeFunction};
 use ndc_core::{
-    Builtins, FunctionRegistry, Intrinsic, IntrinsicFunction, NamedType, OpaqueTypes, StaticType,
+    Builtins, Intrinsic, IntrinsicFunction, NamedType, NativeRegistry, OpaqueTypes, StaticType,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
@@ -204,7 +204,7 @@ impl Natives {
     /// Adds the natives and opaque types of `registry` after the ones
     /// already here. An opaque type may be declared once, and not with the
     /// name of a built-in type.
-    pub fn extend(&mut self, registry: FunctionRegistry<NativeSpec>) {
+    pub fn extend(&mut self, registry: NativeRegistry<NativeSpec>) {
         for &opaque in registry.opaque_types() {
             let name = opaque.name();
             assert!(

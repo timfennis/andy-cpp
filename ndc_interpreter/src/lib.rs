@@ -1,6 +1,6 @@
 use ndc_analyser::Analyser;
 use ndc_analysis::Analysis;
-use ndc_core::FunctionRegistry;
+use ndc_core::NativeRegistry;
 pub use ndc_core::{Builtins, IntrinsicFunction};
 /// The type of a value as the analyser sees it, which each of
 /// [`Interpreter::natives`] has, as [`Builtins::static_type`] gives it.
@@ -139,8 +139,8 @@ impl Interpreter {
     }
 
     /// Registers the natives `f` declares, after the ones already registered.
-    pub fn configure<F: FnOnce(&mut FunctionRegistry<NativeSpec>)>(&mut self, f: F) {
-        let mut registry = FunctionRegistry::default();
+    pub fn configure<F: FnOnce(&mut NativeRegistry<NativeSpec>)>(&mut self, f: F) {
+        let mut registry = NativeRegistry::default();
         f(&mut registry);
         // `new_analyser` is the only place that shares the natives, so with
         // the analyser replaced this holds the only reference. The analyser
@@ -416,9 +416,9 @@ mod tests {
     use super::*;
 
     /// A native that returns `value`, as `name()`.
-    fn constant(name: &'static str, value: i64) -> FunctionRegistry<NativeSpec> {
-        let mut registry = FunctionRegistry::default();
-        registry.declare_global_fn(NativeSpec::with_signature(
+    fn constant(name: &'static str, value: i64) -> NativeRegistry<NativeSpec> {
+        let mut registry = NativeRegistry::default();
+        registry.declare_native(NativeSpec::with_signature(
             name,
             "Returns a constant.",
             "() -> Int",

@@ -10,7 +10,7 @@ use std::hash::Hasher;
 /// shared freely.
 pub trait OpaqueValue: Any {
     /// Its type, which the native library declared with
-    /// [`ndc_core::FunctionRegistry::declare_opaque_type`].
+    /// [`ndc_core::NativeRegistry::declare_opaque_type`].
     fn opaque_type(&self) -> &'static OpaqueType;
 
     /// Writes it as `print` shows it.
