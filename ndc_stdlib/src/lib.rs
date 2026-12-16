@@ -1,4 +1,4 @@
-use ndc_core::FunctionRegistry;
+use ndc_core::NativeRegistry;
 use ndc_vm::NativeSpec;
 
 pub mod aoc;
@@ -26,7 +26,7 @@ pub mod regex;
 #[cfg(feature = "serde")]
 pub mod serde;
 
-pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
+pub fn register(env: &mut NativeRegistry<NativeSpec>) {
     aoc::register(env);
     cmp::register(env);
     #[cfg(feature = "crypto")]
@@ -73,9 +73,9 @@ pub(crate) fn exactly<const N: usize>(args: &[ndc_vm::value::Value]) -> &[ndc_vm
 /// types and documentation.
 #[cfg(test)]
 pub(crate) fn built(
-    register: fn(&mut FunctionRegistry<NativeSpec>),
+    register: fn(&mut NativeRegistry<NativeSpec>),
 ) -> Vec<std::rc::Rc<ndc_vm::NativeFunction>> {
-    let mut registry = FunctionRegistry::default();
+    let mut registry = NativeRegistry::default();
     register(&mut registry);
     let mut natives = ndc_vm::Natives::default();
     natives.extend(registry);

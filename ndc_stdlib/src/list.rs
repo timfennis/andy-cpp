@@ -215,13 +215,13 @@ mod inner {
 
 pub mod ops {
     use crate::exactly;
-    use ndc_core::FunctionRegistry;
+    use ndc_core::NativeRegistry;
     use ndc_vm::NativeSpec;
     use ndc_vm::value::{NativeFunc, Object, Value};
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
+    pub fn register(env: &mut NativeRegistry<NativeSpec>) {
         register_list_concat(env);
         register_list_append(env);
     }
@@ -240,7 +240,7 @@ pub mod ops {
         )
     }
 
-    fn register_list_concat(env: &mut FunctionRegistry<NativeSpec>) {
+    fn register_list_concat(env: &mut NativeRegistry<NativeSpec>) {
         let native = NativeSpec::with_signature(
             "++",
             "Concatenates two lists into a new list.",
@@ -268,10 +268,10 @@ pub mod ops {
                 }))
             },
         );
-        env.declare_global_fn(native);
+        env.declare_native(native);
     }
 
-    fn register_list_append(env: &mut FunctionRegistry<NativeSpec>) {
+    fn register_list_append(env: &mut NativeRegistry<NativeSpec>) {
         let native = NativeSpec::with_signature(
             "++=",
             "Appends all elements from the right list to the left list in place.",
@@ -299,7 +299,7 @@ pub mod ops {
                 }))
             },
         );
-        env.declare_global_fn(native);
+        env.declare_native(native);
     }
 }
 

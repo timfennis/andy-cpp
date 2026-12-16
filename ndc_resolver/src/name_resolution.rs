@@ -711,7 +711,7 @@ impl NameResolver {
         self.captured.contains(&symbol)
     }
 
-    /// The native's position in the function registry, which is also its global
+    /// The native's position in the native registry, which is also its global
     /// slot in the VM. `None` for anything that isn't a native.
     pub fn native_slot(&self, symbol: SymbolId) -> Option<usize> {
         symbol.native_slot(self.native_count)

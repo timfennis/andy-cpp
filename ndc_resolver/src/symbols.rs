@@ -2,7 +2,7 @@
 pub struct SymbolId(pub(crate) usize);
 
 impl SymbolId {
-    /// The native's slot in the function registry, if this is one of the
+    /// The native's slot in the native registry, if this is one of the
     /// `natives` the resolver declared first: native `i` is symbol `i`.
     #[must_use]
     pub fn native_slot(self, natives: usize) -> Option<usize> {

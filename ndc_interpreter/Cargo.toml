@@ -17,6 +17,9 @@ ndc_parser.workspace = true
 ndc_resolver.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+ndc_stdlib.workspace = true
+
 # `std::time::Instant` panics in the browser; `web-time` reads `performance.now()`.
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 web-time = "1.1.0"

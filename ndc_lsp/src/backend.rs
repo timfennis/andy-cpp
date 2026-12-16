@@ -1048,7 +1048,7 @@ mod tests {
     macro_rules! counting_configure {
         ($name:ident, $count:ident) => {
             static $count: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-            fn $name(registry: &mut ndc_core::FunctionRegistry<ndc_interpreter::NativeSpec>) {
+            fn $name(registry: &mut ndc_core::NativeRegistry<ndc_interpreter::NativeSpec>) {
                 $count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 ndc_stdlib::register(registry);
             }

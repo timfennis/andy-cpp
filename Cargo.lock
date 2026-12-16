@@ -1020,6 +1020,7 @@ dependencies = [
  "ndc_lexer",
  "ndc_parser",
  "ndc_resolver",
+ "ndc_stdlib",
  "ndc_vm",
  "thiserror",
  "web-time",

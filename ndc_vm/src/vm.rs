@@ -1830,7 +1830,7 @@ mod tests {
     use super::*;
     use crate::chunk::Builder;
     use crate::{NativeSpec, Natives};
-    use ndc_core::FunctionRegistry;
+    use ndc_core::NativeRegistry;
     use ndc_lexer::Span;
 
     /// The top-level function `build` writes, using `frame_size` registers.
@@ -1853,8 +1853,8 @@ mod tests {
 
     /// Natives with one, `sum`, in slot 0, which adds up its Int arguments.
     fn natives() -> Natives {
-        let mut registry = FunctionRegistry::default();
-        registry.declare_global_fn(NativeSpec::with_signature(
+        let mut registry = NativeRegistry::default();
+        registry.declare_native(NativeSpec::with_signature(
             "sum",
             "Adds up Ints.",
             "(Int, Int) -> Int",

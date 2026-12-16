@@ -1,4 +1,4 @@
-use ndc_core::{FunctionRegistry, StaticType};
+use ndc_core::{NativeRegistry, StaticType};
 use ndc_macros::export_module;
 use ndc_vm::NativeSpec;
 use ndc_vm::error::VmError;
@@ -19,7 +19,7 @@ mod inner {
 }
 
 /// The natives that use the VM for input and output.
-pub fn register_io(env: &mut FunctionRegistry<NativeSpec>) {
+pub fn register_io(env: &mut NativeRegistry<NativeSpec>) {
     let print_native = NativeSpec::new(
         "print",
         "Prints its arguments to standard output, separated by spaces, followed by a newline.",
@@ -82,7 +82,7 @@ pub fn register_io(env: &mut FunctionRegistry<NativeSpec>) {
         move || NativeFunc::WithVm(Box::new(|_args, vm| Ok(Value::string(vm.read_input()?)))),
     );
 
-    env.declare_global_fn(print_native);
-    env.declare_global_fn(dbg_native);
-    env.declare_global_fn(read_stdin_native);
+    env.declare_native(print_native);
+    env.declare_native(dbg_native);
+    env.declare_native(read_stdin_native);
 }

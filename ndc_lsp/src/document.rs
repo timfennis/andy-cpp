@@ -3,7 +3,7 @@ use ls_types::{
     Range, TextEdit, Uri,
 };
 use ndc_analysis::Analysis;
-use ndc_core::FunctionRegistry;
+use ndc_core::NativeRegistry;
 use ndc_interpreter::{Interpreter, NativeSpec};
 #[cfg(feature = "server")]
 use ndc_lexer::{Lexer, SourceId};
@@ -22,7 +22,7 @@ use crate::resolved::Resolved;
 use crate::state::DocumentState;
 
 /// The registered functions, the way an interpreter's registry is configured.
-pub type Configure = fn(&mut FunctionRegistry<NativeSpec>);
+pub type Configure = fn(&mut NativeRegistry<NativeSpec>);
 
 /// An interpreter that knows the registered functions and nothing else.
 pub(crate) fn interpreter(configure: Configure) -> Interpreter {

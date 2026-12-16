@@ -1131,19 +1131,19 @@ fn scan_into(
 
 pub mod extra {
     use crate::exactly;
-    use ndc_core::FunctionRegistry;
+    use ndc_core::NativeRegistry;
     use ndc_vm::error::VmError;
     use ndc_vm::value::{NativeFunc, Object, Value};
     use ndc_vm::{NativeSpec, ValueIter};
     use std::rc::Rc;
 
-    pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
+    pub fn register(env: &mut NativeRegistry<NativeSpec>) {
         // Every tuple, the empty one too, has a length.
         let tuple_len = |args: &[Value]| {
             let [tuple] = exactly(args);
             Ok(Value::Int(elements(tuple).len() as i64))
         };
-        env.declare_global_fn(NativeSpec::with_signature(
+        env.declare_native(NativeSpec::with_signature(
             "len",
             "Returns the number of elements of a tuple.",
             "<..A>((..A)) -> Int",
@@ -1161,14 +1161,14 @@ pub mod extra {
                 "Returns the last element of a tuple.",
             ),
         ] {
-            env.declare_global_fn(NativeSpec::with_signature(
+            env.declare_native(NativeSpec::with_signature(
                 name,
                 documentation,
                 signature,
                 move || NativeFunc::Simple(Box::new(move |args| tuple_end(args, name == "first"))),
             ));
         }
-        env.declare_global_fn(NativeSpec::with_signature(
+        env.declare_native(NativeSpec::with_signature(
             "++",
             "Concatenates two tuples into a new tuple.",
             "<..A, ..B>((..A), (..B)) -> (..A, ..B)",
@@ -1188,7 +1188,7 @@ pub mod extra {
                     backwards.join(", ")
                 )
             };
-            env.declare_global_fn(NativeSpec::with_signature(
+            env.declare_native(NativeSpec::with_signature(
                 "reversed",
                 "Returns a tuple of the elements of a tuple in reverse order: `(1, \"a\").reversed` gives `(\"a\", 1)`.",
                 signature,
@@ -1210,7 +1210,7 @@ pub mod extra {
                     names.join(", ")
                 )
             };
-            env.declare_global_fn(NativeSpec::with_signature(
+            env.declare_native(NativeSpec::with_signature(
                 "zip",
                 ZIP_DOCUMENTATION,
                 signature,

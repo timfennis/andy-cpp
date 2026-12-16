@@ -12,7 +12,7 @@
 
 use crate::exactly;
 use crate::math::{BinaryOperation, absolute, same_mode_binary};
-use ndc_core::FunctionRegistry;
+use ndc_core::NativeRegistry;
 use ndc_vm::error::VmError;
 use ndc_vm::value::{NativeFunc, NumericMode, NumericRef, Object, Value};
 use ndc_vm::{NativeSpec, SignatureText};
@@ -22,7 +22,7 @@ use std::ops::Neg;
 /// with one overload per length of tuple.
 const LONGEST: usize = 12;
 
-pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
+pub fn register(env: &mut NativeRegistry<NativeSpec>) {
     for mode in NumericMode::ALL {
         declare(
             env,
@@ -81,13 +81,13 @@ pub fn register(env: &mut FunctionRegistry<NativeSpec>) {
 }
 
 fn declare(
-    env: &mut FunctionRegistry<NativeSpec>,
+    env: &mut NativeRegistry<NativeSpec>,
     name: &'static str,
     documentation: &'static str,
     signature: impl SignatureText,
     func: impl Fn(&[Value]) -> Result<Value, VmError> + 'static,
 ) {
-    env.declare_global_fn(NativeSpec::with_signature(
+    env.declare_native(NativeSpec::with_signature(
         name,
         documentation,
         signature,

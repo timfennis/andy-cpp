@@ -1,7 +1,7 @@
 //! Built-in function signatures written in the language's own type syntax,
 //! such as `<T>([T], T) -> Option<T>`.
 
-use crate::{NamedType, StaticType, StaticTypeConstructionError};
+use crate::{NamedType, OpaqueTypes, StaticType, StaticTypeConstructionError};
 
 impl StaticType {
     /// The function type a built-in's signature describes:
@@ -17,11 +17,18 @@ impl StaticType {
     /// spread into it, and each is spread into a parameter: `<..A,
     /// ..B>((..A), (..B)) -> (..A, ..B)` concatenates two tuples.
     pub fn signature(text: &str) -> Result<Self, String> {
+        Self::signature_with_opaque_types(text, &OpaqueTypes::new())
+    }
+
+    /// [`Self::signature`] for a signature that may name the `opaque`
+    /// types the natives declare, as `(Matrix, Int) -> Matrix`.
+    pub fn signature_with_opaque_types(text: &str, opaque: &OpaqueTypes) -> Result<Self, String> {
         let mut parser = SignatureParser {
             tokens: tokenize(text)?,
             position: 0,
             generics: Vec::new(),
             spreads: Vec::new(),
+            opaque,
         };
         let signature = parser.signature()?;
         if let Some(token) = parser.peek() {
@@ -125,6 +132,8 @@ struct SignatureParser<'a> {
     /// The ones of them declared as `..R`, which stand for a tuple type
     /// spread into a tuple.
     spreads: Vec<&'a str>,
+    /// The opaque types the natives declare.
+    opaque: &'a OpaqueTypes,
 }
 
 impl<'a> SignatureParser<'a> {
@@ -283,7 +292,7 @@ impl<'a> SignatureParser<'a> {
                 } else {
                     Vec::new()
                 };
-                NamedType::builtin(name)
+                NamedType::builtin_or_opaque(name, self.opaque)
                     .ok_or_else(|| StaticTypeConstructionError::unknown(name))
                     .and_then(|named| named.apply(name, arguments))
                     .map_err(|error| error.to_string())

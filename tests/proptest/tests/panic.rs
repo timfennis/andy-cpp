@@ -30,7 +30,7 @@
 
 use ndc_analyser::Analyser;
 use ndc_core::Builtins;
-use ndc_core::FunctionRegistry;
+use ndc_core::NativeRegistry;
 use ndc_interpreter as _;
 use ndc_lexer::{NumericLiteral, Span, Token, TokenLocation};
 use ndc_parser::Parser;
@@ -225,7 +225,7 @@ fn arb_program() -> impl Strategy<Value = Program> {
 /// The stdlib's natives. Cannot be cached across worker threads because
 /// `Rc<NativeFunction>` is `!Send`, so we rebuild them once per case.
 fn stdlib_natives() -> Natives {
-    let mut registry = FunctionRegistry::default();
+    let mut registry = NativeRegistry::default();
     ndc_stdlib::register(&mut registry);
     let mut natives = Natives::default();
     natives.extend(registry);
