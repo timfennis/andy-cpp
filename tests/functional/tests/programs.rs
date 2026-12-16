@@ -3,7 +3,7 @@
 use std::path::Path;
 
 // What other tests here use.
-use {ndc_interpreter as _, ndc_smt as _};
+use ndc_interpreter as _;
 
 fn run_program(path: &Path) {
     program_runner::run(path, ndc_stdlib::register);

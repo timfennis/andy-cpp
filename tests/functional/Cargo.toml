@@ -5,7 +5,6 @@ version.workspace = true
 
 [dev-dependencies]
 ndc_interpreter.workspace = true
-ndc_smt.workspace = true
 ndc_stdlib.workspace = true
 program_runner = { workspace = true, features = ["run"] }
 

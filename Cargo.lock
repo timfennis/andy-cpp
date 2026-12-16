@@ -660,7 +660,6 @@ name = "functional_tests"
 version = "0.4.1"
 dependencies = [
  "ndc_interpreter",
- "ndc_smt",
  "ndc_stdlib",
  "program_runner",
 ]

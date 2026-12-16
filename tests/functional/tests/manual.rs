@@ -9,7 +9,7 @@
 //!   prints more lines than it has prints, so there they aren't checked.
 
 // What other tests here use.
-use {ndc_smt as _, program_runner as _};
+use program_runner as _;
 
 use ndc_interpreter::Interpreter;
 use std::fs;

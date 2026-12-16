@@ -10,6 +10,14 @@
 //! A crate's build script calls [`generate_tests`] for a directory of
 //! programs, and a test file includes what it writes after defining
 //! `run_program`, which calls [`run`] with the natives the programs need.
+//! [`check_signatures`] checks that a library's natives take what their
+//! signatures say.
+
+#[cfg(feature = "run")]
+mod signatures;
+
+#[cfg(feature = "run")]
+pub use signatures::check_signatures;
 
 use std::fs;
 use std::io::Write;
