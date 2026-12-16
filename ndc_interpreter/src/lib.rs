@@ -23,6 +23,10 @@ pub use timing::ExecutionTimings;
 
 mod timing;
 
+// What the tests in `tests/` give programs, which the unit tests don't use.
+#[cfg(test)]
+use ndc_stdlib as _;
+
 pub struct Interpreter {
     /// Shared with the analyser, which asks for a native's type when a
     /// program uses it.

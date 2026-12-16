@@ -3,12 +3,16 @@
 
 use crate::native_op::NativeOp;
 use crate::value::{NativeFunc, NativeFunction};
-use ndc_core::{Builtins, FunctionRegistry, Intrinsic, IntrinsicFunction, StaticType};
+use ndc_core::{
+    Builtins, FunctionRegistry, Intrinsic, IntrinsicFunction, NamedType, OpaqueTypes, StaticType,
+};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
-type MakeType = Box<dyn FnOnce() -> StaticType>;
+/// Makes a native's type, given the opaque types the natives declare, which
+/// its signature may name.
+type MakeType = Box<dyn FnOnce(&OpaqueTypes) -> StaticType>;
 type MakeFunc = Box<dyn FnOnce() -> NativeFunc>;
 
 /// A native as it's registered: its name and documentation, and how to make
@@ -37,6 +41,22 @@ impl NativeSpec {
         Self::maybe_documented(name, Some(documentation.into()), static_type, func)
     }
 
+    /// The native with the type `make_type` makes, given the opaque types.
+    fn with_type_maker(
+        name: &'static str,
+        documentation: Option<Cow<'static, str>>,
+        make_type: impl FnOnce(&OpaqueTypes) -> StaticType + 'static,
+        func: impl FnOnce() -> NativeFunc + 'static,
+    ) -> Self {
+        Self {
+            name,
+            documentation,
+            static_type: Box::new(make_type),
+            func: Box::new(func),
+            op: None,
+        }
+    }
+
     /// [`Self::new`] for a native that may have no documentation.
     pub fn maybe_documented(
         name: &'static str,
@@ -44,13 +64,7 @@ impl NativeSpec {
         static_type: impl FnOnce() -> StaticType + 'static,
         func: impl FnOnce() -> NativeFunc + 'static,
     ) -> Self {
-        Self {
-            name,
-            documentation,
-            static_type: Box::new(static_type),
-            func: Box::new(func),
-            op: None,
-        }
+        Self::with_type_maker(name, documentation, move |_| static_type(), func)
     }
 
     /// A native whose type `static_type` makes that does `op`: the compiler
@@ -62,9 +76,18 @@ impl NativeSpec {
         static_type: impl FnOnce() -> StaticType + 'static,
         op: NativeOp,
     ) -> Self {
+        Self::operator_with_type_maker(name, documentation, move |_| static_type(), op)
+    }
+
+    fn operator_with_type_maker(
+        name: &'static str,
+        documentation: impl Into<Cow<'static, str>>,
+        make_type: impl FnOnce(&OpaqueTypes) -> StaticType + 'static,
+        op: NativeOp,
+    ) -> Self {
         Self {
             op: Some(op),
-            ..Self::new(name, documentation, static_type, move || {
+            ..Self::with_type_maker(name, Some(documentation.into()), make_type, move || {
                 NativeFunc::Simple(Box::new(move |args| op.apply(args)))
             })
         }
@@ -78,18 +101,24 @@ impl NativeSpec {
         signature: impl SignatureText,
         op: NativeOp,
     ) -> Self {
-        Self::operator(name, documentation, parse_signature(name, signature), op)
+        Self::operator_with_type_maker(name, documentation, parse_signature(name, signature), op)
     }
 
     /// A native whose type is `signature`, such as `<T>([T], T) -> T`,
-    /// parsed when it's first asked for.
+    /// parsed when it's first asked for. It may name the opaque types any
+    /// registry declares.
     pub fn with_signature(
         name: &'static str,
         documentation: impl Into<Cow<'static, str>>,
         signature: impl SignatureText,
         func: impl FnOnce() -> NativeFunc + 'static,
     ) -> Self {
-        Self::new(name, documentation, parse_signature(name, signature), func)
+        Self::with_type_maker(
+            name,
+            Some(documentation.into()),
+            parse_signature(name, signature),
+            func,
+        )
     }
 }
 
@@ -126,9 +155,9 @@ impl<F: FnOnce() -> String + 'static> SignatureText for F {
 fn parse_signature(
     name: &'static str,
     signature: impl SignatureText,
-) -> impl FnOnce() -> StaticType {
-    move || {
-        StaticType::signature(&signature.text())
+) -> impl FnOnce(&OpaqueTypes) -> StaticType {
+    move |opaque| {
+        StaticType::signature_with_opaque_types(&signature.text(), opaque)
             .unwrap_or_else(|error| panic!("internal error: invalid signature of {name}: {error}"))
     }
 }
@@ -150,6 +179,9 @@ struct Native {
 /// and kept.
 pub struct Natives {
     natives: Vec<Native>,
+    /// The opaque types the registries declared, which the natives'
+    /// signatures and the program may name.
+    opaque_types: OpaqueTypes,
     intrinsics: Vec<IntrinsicFunction>,
     /// The op each native does, if it's one, in global slot order: the
     /// compiler writes a call resolved to one as the op's instruction.
@@ -161,6 +193,7 @@ impl Default for Natives {
     fn default() -> Self {
         Self {
             natives: Vec::new(),
+            opaque_types: OpaqueTypes::new(),
             intrinsics: IntrinsicFunction::all(),
             ops: Rc::new([]),
         }
@@ -168,8 +201,21 @@ impl Default for Natives {
 }
 
 impl Natives {
-    /// Adds the natives of `registry` after the ones already here.
+    /// Adds the natives and opaque types of `registry` after the ones
+    /// already here. An opaque type may be declared once, and not with the
+    /// name of a built-in type.
     pub fn extend(&mut self, registry: FunctionRegistry<NativeSpec>) {
+        for &opaque in registry.opaque_types() {
+            let name = opaque.name();
+            assert!(
+                NamedType::builtin(name).is_none(),
+                "internal error: the opaque type {name} has the name of a built-in type"
+            );
+            assert!(
+                self.opaque_types.declare(opaque),
+                "internal error: the opaque type {name} is declared twice"
+            );
+        }
         let specs = registry.into_vec();
         self.ops = self
             .ops
@@ -216,7 +262,7 @@ impl Natives {
             Rc::new(NativeFunction {
                 name: native.name.to_string(),
                 documentation: native.documentation.as_deref().map(str::to_string),
-                static_type: Self::native_type(native).clone(),
+                static_type: self.native_type(native).clone(),
                 func: make(),
             })
         })
@@ -235,13 +281,13 @@ impl Natives {
     }
 
     /// The type of `native`, made the first time it's asked for.
-    fn native_type(native: &Native) -> &StaticType {
+    fn native_type<'a>(&self, native: &'a Native) -> &'a StaticType {
         native.static_type.get_or_init(|| {
             let make = native
                 .make_type
                 .take()
                 .expect("internal error: a native's type is made once");
-            make()
+            make(&self.opaque_types)
         })
     }
 }
@@ -262,7 +308,7 @@ impl Builtins for Natives {
 
     fn static_type(&self, slot: usize) -> &StaticType {
         match slot.checked_sub(self.natives.len()) {
-            None => Self::native_type(&self.natives[slot]),
+            None => self.native_type(&self.natives[slot]),
             Some(index) => &self.intrinsics[index].static_type,
         }
     }
@@ -272,7 +318,7 @@ impl Builtins for Natives {
             Some(native) => Cow::Borrowed(
                 native
                     .type_parameters
-                    .get_or_init(|| Self::native_type(native).declared_type_parameters()),
+                    .get_or_init(|| self.native_type(native).declared_type_parameters()),
             ),
             None => Cow::Owned(self.static_type(slot).declared_type_parameters()),
         }
@@ -281,5 +327,9 @@ impl Builtins for Natives {
     fn intrinsic(&self, slot: usize) -> Option<Intrinsic> {
         let index = slot.checked_sub(self.natives.len())?;
         Some(self.intrinsics[index].intrinsic)
+    }
+
+    fn opaque_types(&self) -> &OpaqueTypes {
+        &self.opaque_types
     }
 }

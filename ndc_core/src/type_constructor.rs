@@ -3,8 +3,8 @@
 //! after the name, and a type name names either such a constructor or a
 //! whole type: see [`NamedType`].
 
-use crate::StaticType;
 use crate::r#struct::StructId;
+use crate::{OpaqueType, OpaqueTypes, StaticType};
 use std::fmt;
 
 /// What makes a named type from its type arguments: `Int` is `Int` applied
@@ -48,6 +48,9 @@ pub enum TypeCtor {
         id: StructId,
         name: Box<str>,
     },
+    /// A type a native library declares, which takes no type arguments.
+    /// Its values are `Object::Opaque`, and only its natives look inside.
+    Opaque(&'static OpaqueType),
 }
 
 impl TypeCtor {
@@ -63,7 +66,8 @@ impl TypeCtor {
             | Self::String
             | Self::Range
             | Self::RangeFrom
-            | Self::Struct { .. } => 0,
+            | Self::Struct { .. }
+            | Self::Opaque(_) => 0,
             Self::Option
             | Self::Iterable
             | Self::List
@@ -96,6 +100,7 @@ impl TypeCtor {
             Self::Deque => "Deque",
             Self::Map => "Map",
             Self::Struct { name, .. } => name,
+            Self::Opaque(opaque) => opaque.name(),
         }
     }
 }
@@ -144,6 +149,17 @@ impl NamedType {
             .iter()
             .find(|(builtin, _)| *builtin == name)
             .map(|(_, named)| named)
+    }
+
+    /// What `name` names if it's a built-in type name or one of the
+    /// `opaque` types the natives declare.
+    #[must_use]
+    pub fn builtin_or_opaque(name: &str, opaque: &OpaqueTypes) -> Option<Self> {
+        Self::builtin(name).cloned().or_else(|| {
+            opaque
+                .get(name)
+                .map(|opaque| Self::Constructor(TypeCtor::Opaque(opaque)))
+        })
     }
 
     /// The type `name`, which names this, names with the type arguments

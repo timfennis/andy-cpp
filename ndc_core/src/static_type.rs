@@ -1,3 +1,4 @@
+use crate::OpaqueType;
 use crate::r#struct::StructId;
 use crate::type_constructor::TypeCtor;
 use itertools::Itertools;
@@ -148,6 +149,12 @@ impl StaticType {
     #[must_use]
     pub fn structure(id: StructId, name: Box<str>) -> Self {
         Self::plain(TypeCtor::Struct { id, name })
+    }
+
+    /// The opaque type `opaque`, which a native library declares.
+    #[must_use]
+    pub fn opaque(opaque: &'static OpaqueType) -> Self {
+        Self::plain(TypeCtor::Opaque(opaque))
     }
 
     /// The type a value of either type has: the type itself when both are

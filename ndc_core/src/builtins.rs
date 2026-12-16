@@ -1,4 +1,4 @@
-use crate::{Intrinsic, StaticType};
+use crate::{Intrinsic, OpaqueTypes, StaticType};
 use std::borrow::Cow;
 
 /// The natives and intrinsics a program can call, in global slot order: the
@@ -23,6 +23,12 @@ pub trait Builtins {
 
     /// Which intrinsic the built-in in `slot` is, if it's one.
     fn intrinsic(&self, slot: usize) -> Option<Intrinsic>;
+
+    /// The opaque types the natives declare, which a program may name.
+    fn opaque_types(&self) -> &OpaqueTypes {
+        static NONE: OpaqueTypes = OpaqueTypes::new();
+        &NONE
+    }
 }
 
 /// Built-ins listed with their types, as tests give them.
