@@ -1,3 +1,6 @@
+// What other tests here use.
+use {ndc_smt as _, program_runner as _};
+
 use ndc_interpreter::Interpreter;
 
 /// An interpreter that runs lines as the REPL does.

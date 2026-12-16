@@ -1,0 +1,13 @@
+[package]
+name = "program_runner"
+edition.workspace = true
+version.workspace = true
+
+# A build script only generates the tests, so it doesn't build the
+# interpreter that runs them.
+[features]
+run = ["dep:ndc_core", "dep:ndc_interpreter"]
+
+[dependencies]
+ndc_core = { workspace = true, optional = true }
+ndc_interpreter = { workspace = true, optional = true }

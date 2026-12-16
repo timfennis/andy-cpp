@@ -1,0 +1,14 @@
+// a deep term is built, solved, compared, hashed and dropped without a deep stack
+let x = int_var("x");
+let t = x;
+let u = x;
+for i in 0..200000 {
+    t = t + 1;
+    u = u + 1;
+}
+let m = solve([t == 5]).unwrap;
+print(m[x]);
+let seen = %{t: "t"};
+print(seen[u]);
+// expect-output: -199995
+// expect-output: t

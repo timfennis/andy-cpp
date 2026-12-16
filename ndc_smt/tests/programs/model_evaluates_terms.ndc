@@ -1,0 +1,6 @@
+// a model gives the value of any term, and a variable it doesn't know is 0
+let x = int_var("x");
+let y = int_var("y");
+let m = solve([x \ 3 == -2, x %% 3 == 1]).unwrap;
+print(m[x], m[x * 2 + 1], m[x > 0], m[y], m[x - 7 \ 2]);
+// expect-output: -5 -9 false 0 -8

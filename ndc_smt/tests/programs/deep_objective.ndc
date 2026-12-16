@@ -1,0 +1,8 @@
+// An objective as deep as a program makes it is no deeper in what Z3 answers
+let x = int_var("x");
+let t = x;
+for i in 0..150000 {
+    t = (t + 1) %% 1000;
+}
+print(minimize(t, [x == 3]).unwrap[t]);
+// expect-output: 3

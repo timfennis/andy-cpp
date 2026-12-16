@@ -1,0 +1,11 @@
+// a part used many times is written and evaluated once: this term has 2^40 parts as a tree
+let x = int_var("x");
+let t = x;
+for i in 0..40 {
+    t = t + t;
+}
+print(solve([t == x]));
+let s = x + 1;
+print(s * s);
+// expect-output: Some({x: 0})
+// expect-output: (let ((t0 (+ x 1))) (* t0 t0))

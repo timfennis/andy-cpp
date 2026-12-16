@@ -1,0 +1,4 @@
+// an objective with no lower bound has no smallest value
+let x = int_var("x");
+print(minimize(x, [x < 10]));
+// expect-error: x has no smallest value under the constraints

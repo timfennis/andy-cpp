@@ -1,0 +1,8 @@
+// a model prints the values of its variables
+let x = int_var("x");
+let b = bool_var("my flag");
+let r = real_var("r");
+print(solve([x == -3, b, r * 4 == 1]).unwrap);
+print(solve([]).unwrap);
+// expect-output: {x: -3, |my flag|: true, r: 1/4}
+// expect-output: {}

@@ -7,6 +7,10 @@
 //! - `print(...);  // text` says what that print outputs. These comments are
 //!   matched to the printed lines in order; a block that prints in a loop
 //!   prints more lines than it has prints, so there they aren't checked.
+
+// What other tests here use.
+use {ndc_smt as _, program_runner as _};
+
 use ndc_interpreter::Interpreter;
 use std::fs;
 use std::path::Path;

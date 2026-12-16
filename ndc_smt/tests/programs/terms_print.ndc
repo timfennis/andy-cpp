@@ -1,0 +1,5 @@
+// a term prints as SMT-LIB
+let x = int_var("x");
+let p = bool_var("p");
+print(x + 1 > 2, ite(p, x, 0), abs(x));
+// expect-output: (> (+ x 1) 2) (ite p x 0) (ite (< x 0) (- x) x)

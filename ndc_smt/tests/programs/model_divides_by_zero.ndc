@@ -1,0 +1,7 @@
+// A part a model's value needs that divides by zero is an error, as SMT-LIB
+// leaves its value to the solver
+let x = int_var("x");
+let y = int_var("y");
+let m = solve([y == 0, x == 5]).unwrap;
+print(m[ite(y == 0, x \ y, 0)]);
+// expect-error: divides by zero

@@ -1,0 +1,4 @@
+// a real below 10 gets ever closer to 10 but has no largest value
+let a = real_var("a");
+print(maximize(a, [a < 10]));
+// expect-error: a has no largest value under the constraints

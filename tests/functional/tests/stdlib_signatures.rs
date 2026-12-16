@@ -3,6 +3,10 @@
 //! the signatures, so a native that takes less than its signature says lets
 //! a program pass the checker and then fail as it runs. Errors about values,
 //! as a division by zero or an index out of bounds, are what values can do.
+//! It calls the natives of `ndc_smt` too, which `ndc` registers.
+
+// What other tests here use.
+use program_runner as _;
 
 use ndc_interpreter::{Builtins, Interpreter, InterpreterError, StaticType, TypeCtor};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -67,6 +71,19 @@ fn samples(typ: &StaticType, depth: usize) -> Vec<String> {
             vec!["\"ab\"".into(), "\"12\"".into(), "\"\"".into()]
         }
         StaticType::Named(TypeCtor::Bool, _) => vec!["true".into()],
+        StaticType::Named(TypeCtor::Opaque(opaque), _) if **opaque == ndc_smt::SYM_INT => {
+            vec!["int_var(\"x\")".into(), "(int_var(\"y\") + 2)".into()]
+        }
+        StaticType::Named(TypeCtor::Opaque(opaque), _) if **opaque == ndc_smt::SYM_REAL => {
+            vec!["real_var(\"r\")".into(), "sym(Number(1) / 2)".into()]
+        }
+        StaticType::Named(TypeCtor::Opaque(opaque), _) if **opaque == ndc_smt::SYM_BOOL => {
+            vec!["bool_var(\"b\")".into(), "(int_var(\"x\") > 0)".into()]
+        }
+        // Solving needs `z3`; without it, the call is an error about a value.
+        StaticType::Named(TypeCtor::Opaque(opaque), _) if **opaque == ndc_smt::SYM_MODEL => {
+            vec!["solve([int_var(\"x\") > 0]).unwrap".into()]
+        }
         StaticType::Any => vec![
             "{ let a: Any = 3; a }".into(),
             "{ let a: Any = \"s\"; a }".into(),
@@ -248,11 +265,14 @@ fn is_allowed(signature: &StaticType, message: &str) -> bool {
     !is_about_a_type(message) || signature.contains(&|part| *part == StaticType::Any)
 }
 
-/// An interpreter with the standard library that runs each program on its
-/// own.
+/// An interpreter with the standard library and `ndc_smt` that runs each
+/// program on its own.
 fn interpreter() -> Interpreter {
     let mut interpreter = Interpreter::one_shot();
-    interpreter.configure(ndc_stdlib::register);
+    interpreter.configure(|env| {
+        ndc_stdlib::register(env);
+        ndc_smt::register(env);
+    });
     interpreter
 }
 

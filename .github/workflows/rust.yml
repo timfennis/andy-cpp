@@ -28,6 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+      # The programs of ndc_smt solve their constraints with a `z3` process.
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
       - name: Run tests
         run: cargo test
       # Other workspace crates enable the stdlib's default features, so only

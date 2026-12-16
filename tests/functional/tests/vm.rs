@@ -4,6 +4,9 @@
 //! right operand, and a map literal longer than a chunk. Each checks what
 //! the program prints.
 
+// What other tests here use.
+use {ndc_smt as _, program_runner as _};
+
 use ndc_interpreter::Interpreter;
 
 /// What `program` prints, which must run without an error.

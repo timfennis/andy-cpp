@@ -660,7 +660,9 @@ name = "functional_tests"
 version = "0.4.1"
 dependencies = [
  "ndc_interpreter",
+ "ndc_smt",
  "ndc_stdlib",
+ "program_runner",
 ]
 
 [[package]]
@@ -967,6 +969,7 @@ dependencies = [
  "ndc_interpreter",
  "ndc_lexer",
  "ndc_lsp",
+ "ndc_smt",
  "ndc_stdlib",
  "rustyline",
  "strsim",
@@ -1095,6 +1098,17 @@ dependencies = [
  "ndc_parser",
  "strsim",
  "thiserror",
+]
+
+[[package]]
+name = "ndc_smt"
+version = "0.4.1"
+dependencies = [
+ "ndc_core",
+ "ndc_stdlib",
+ "ndc_vm",
+ "num",
+ "program_runner",
 ]
 
 [[package]]
@@ -1382,6 +1396,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "program_runner"
+version = "0.4.1"
+dependencies = [
+ "ndc_core",
+ "ndc_interpreter",
 ]
 
 [[package]]

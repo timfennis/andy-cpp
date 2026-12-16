@@ -1,0 +1,6 @@
+// A part a term uses twice prints in a `let` under a name no variable in it has
+let x = int_var("x");
+let t0 = int_var("t0");
+let s = x + 1;
+print(s * s + t0);
+// expect-output: (let ((t1 (+ x 1))) (+ (* t1 t1) t0))

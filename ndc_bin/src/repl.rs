@@ -31,7 +31,7 @@ fn new_interpreter() -> Interpreter {
     let mut interpreter = Interpreter::new()
         .line_by_line()
         .with_input(InputSource::None);
-    interpreter.configure(ndc_stdlib::register);
+    interpreter.configure(crate::register_natives);
     interpreter
 }
 
