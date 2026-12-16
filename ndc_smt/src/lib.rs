@@ -880,7 +880,7 @@ fn register_solving(env: &mut NativeRegistry<NativeSpec>) {
             |args| {
                 let [model, term] = exactly(args);
                 match downcast::<SymModel>(model).0.eval(&int_term(term))? {
-                    Literal::Int(int) => Ok(int_value_of(int)),
+                    Literal::Int(int) => int_value_of(&int),
                     other => unreachable!("internal error: an integer term's value is {other}"),
                 }
             },
@@ -1012,10 +1012,12 @@ fn unsat_core(constraints: &[Rc<Term>]) -> Result<Vec<usize>, VmError> {
     Ok(core)
 }
 
-/// An `Int`, a big one if it doesn't fit 64 bits.
-fn int_value_of(int: BigInt) -> Value {
-    match int.to_i64() {
-        Some(small) => Value::Int(small),
-        None => Value::bigint(int),
-    }
+/// The `Int` that `int` is, or an error if it doesn't fit 64 bits, as an
+/// `Int` operation that overflows is.
+fn int_value_of(int: &BigInt) -> Result<Value, VmError> {
+    int.to_i64().map(Value::Int).ok_or_else(|| {
+        VmError::native(format!(
+            "the term's value {int} doesn't fit an Int, which holds 64 bits: read the value of `to_real(term)`, a Number, for an integer of any size"
+        ))
+    })
 }

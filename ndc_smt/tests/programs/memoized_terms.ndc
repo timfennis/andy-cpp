@@ -1,0 +1,12 @@
+// a pure fn finds its result for a term equal to one it was called with,
+// and works out a new one for a term it wasn't
+let x = int_var("x");
+pure fn show(t: SymInt) -> SymInt { print("new"); t }
+print(show(x + 1));
+print(show(x + 1));
+print(show(x + 2));
+// expect-output: new
+// expect-output: (+ x 1)
+// expect-output: (+ x 1)
+// expect-output: new
+// expect-output: (+ x 2)

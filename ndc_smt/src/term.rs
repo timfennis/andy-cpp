@@ -6,7 +6,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use ndc_core::collections::{self, HashMap, HashSet};
+use ndc_core::collections::{HashMap, HashSet, WideHasher};
 
 use num::traits::Euclid;
 use num::{BigInt, BigRational, Signed, Zero};
@@ -670,11 +670,14 @@ impl PartialEq for Term {
 impl Eq for Term {}
 
 /// The hash of the tree, made of the hashes of its parts, each made once.
+/// Each is 128 bits from a [`WideHasher`], as a `pure fn`'s cache keeps a
+/// term's hash in place of the term: a part's hash is all its parent sees
+/// of it.
 impl Hash for Term {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let mut hashes: HashMap<*const Self, u64> = HashMap::default();
+        let mut hashes: HashMap<*const Self, u128> = HashMap::default();
         for part in self.parts() {
-            let mut hasher = collections::hasher();
+            let mut hasher = WideHasher::default();
             std::mem::discriminant(part).hash(&mut hasher);
             match part {
                 Self::Var(var) => var.hash(&mut hasher),
@@ -684,13 +687,13 @@ impl Hash for Term {
                 Self::App(op, args) => {
                     op.hash(&mut hasher);
                     for arg in args {
-                        hasher.write_u64(hashes[&Rc::as_ptr(arg)]);
+                        hasher.write_u128(hashes[&Rc::as_ptr(arg)]);
                     }
                 }
             }
-            hashes.insert(address(part), hasher.finish());
+            hashes.insert(address(part), hasher.finish128());
         }
-        state.write_u64(hashes[&address(self)]);
+        state.write_u128(hashes[&address(self)]);
     }
 }
 
