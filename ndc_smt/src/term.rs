@@ -756,3 +756,43 @@ impl fmt::Display for Term {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Op, Sort, Term, is_linear};
+
+    /// Whether Z3 optimizes a term completely decides which error an
+    /// objective it doesn't reach gets, and what Z3 manages beyond linear
+    /// terms differs from one version to the next, so this is tested here
+    /// rather than with a program.
+    #[test]
+    fn a_product_or_division_of_terms_with_variables_is_not_linear() {
+        let x = Term::var(Sort::Int, "x");
+        let y = Term::var(Sort::Int, "y");
+        let linear = [
+            Term::app(Op::Add, vec![x.clone(), y.clone()]),
+            Term::app(Op::Mul, vec![Term::int(3), x.clone()]),
+            Term::app(Op::IntDiv, vec![x.clone(), Term::int(2)]),
+            Term::app(
+                Op::Mul,
+                vec![
+                    Term::app(Op::Add, vec![Term::int(1), Term::int(2)]),
+                    x.clone(),
+                ],
+            ),
+        ];
+        for term in &linear {
+            assert!(is_linear(&[term]), "{term}");
+        }
+        let x_squared = Term::app(Op::Mul, vec![x.clone(), x.clone()]);
+        let nonlinear = [
+            Term::app(Op::Mul, vec![x.clone(), y.clone()]),
+            Term::app(Op::IntDiv, vec![Term::int(2), x.clone()]),
+            Term::app(Op::Mod, vec![y.clone(), x.clone()]),
+            Term::app(Op::Add, vec![x_squared, y.clone()]),
+        ];
+        for term in &nonlinear {
+            assert!(!is_linear(&[term]), "{term}");
+        }
+    }
+}

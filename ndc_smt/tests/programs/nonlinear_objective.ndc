@@ -1,5 +1,0 @@
-// Z3 can't always optimize where terms multiply terms, which isn't the same
-// as there being no best value: the largest x with x * x <= 50 is 7
-let x = int_var("x");
-print(maximize(x, [x * x <= 50]));
-// expect-error: Z3 found no largest value of x, which may have none
